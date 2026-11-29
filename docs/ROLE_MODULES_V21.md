@@ -114,3 +114,12 @@ This authorization change does not add missing style client/count/weight/deliver
 Deploy the rebuilt API through the normal Windows service lifecycle (`deployment\windows\install.cmd start`); application startup applies V6. No database reset is needed. Re-login after migration, particularly for former Station 0 users, and re-import the updated Postman collection/environment. Review role changes: desktop defaults now match v21 rather than preserving legacy module guesses.
 
 Postman has 142 normal requests in 19 folders, with new requests in **19 v21 Roles modules and form lookups**. Set `roleCode` and `moduleKey` manually from create responses. No scripts are introduced. Regression tests exercise real PostgreSQL migrations, independent module access, dynamic roles, current-token revocation of grants, scoped reads/writes and own-style enforcement.
+
+## Storage station choices
+
+On PC and PAD, an active storage module grants GET /api/v1/stations without
+process assignments or a process-module grant. Only this collection bypasses
+assignment filtering; search, pagination and the active field remain. Offer active
+stations for new associations. Session and initial-password restrictions still
+apply. Removing storage removes this special entitlement. Station details, edits,
+operations and storage-area write validation keep their existing checks.

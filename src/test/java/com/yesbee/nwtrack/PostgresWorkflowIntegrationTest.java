@@ -5,6 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yesbee.nwtrack.masterdata.NfcAssetService;
 import com.yesbee.nwtrack.notification.NotificationService;
 import com.yesbee.nwtrack.production.ProductionService;
+import com.yesbee.nwtrack.production.LotTrolleyService;
+import com.yesbee.nwtrack.workflow.LotProgressSql;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.mockito.ArgumentCaptor;
 import com.yesbee.nwtrack.production.StyleRevisionService;
 import com.yesbee.nwtrack.qc.QcService;
 import com.yesbee.nwtrack.shared.BusinessRuleException;
@@ -48,6 +53,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.eq;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -61,6 +72,10 @@ class PostgresWorkflowIntegrationTest {
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @Autowired NotificationService notifications;
+    @Autowired LotTrolleyService trolleyMappings;
+    @Autowired com.yesbee.nwtrack.notification.NotificationRetryWorker notificationWorker;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @MockitoSpyBean SimpMessagingTemplate messaging;
     @Autowired PasswordEncoder passwords;
     private record Reply(int status,JsonNode body){}
     private record BinaryReply(int status,HttpHeaders headers,byte[] body){}
@@ -87,6 +102,962 @@ class PostgresWorkflowIntegrationTest {
         return new BinaryReply(reply.statusCode(),reply.headers(),reply.body());
     }
 
+
+    private UUID givenCancellationPersona(String role, String admin) throws Exception {
+        String username="cancel-persona-"+UUID.randomUUID();
+        Reply created=call("POST","/api/v1/users",Map.of("username",username,"displayName",username,
+                "initialPassword","ChangeMe123!","role",role),admin);
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
+        login(username,"PC");
+        return UUID.fromString(created.body().path("id").asText());
+    }
+
+    @Test void givenRevokedCancellationAuthorityWhenSearchingHistoryThenHiddenDetailsCannotAffectResults() throws Exception {
+        String admin=login("admin","PC");
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID manager=givenCancellationPersona("TOP_MANAGER",admin);
+        String secret="CONFIDENTIAL-"+UUID.randomUUID();
+        production.cancelLot(f.lot(),secret,f.actor());
+        UUID event=cancellationEvent(f.lot());
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event)).isTrue();
+        String username=jdbc.queryForObject("select username from users where id=?",String.class,manager);
+        String token=login(username,"PC");
+        Reply authorized=call("GET","/api/v1/notifications?search="+secret,null,token);
+        assertThat(authorized.status()).isEqualTo(200);
+        assertThat(authorized.body().path("totalElements").asLong()).isEqualTo(1);
+        jdbc.update("update user_roles set role_id=(select id from roles where code='PROCESS_MANAGER') where user_id=?",manager);
+        token=login(username,"PC");
+        for(String search:List.of(secret,"CONFIDENTIAL",f.actor().toString())) {
+            Reply hidden=call("GET","/api/v1/notifications?status=CANCELLED&page=0&size=1&search="+search,null,token);
+            assertThat(hidden.status()).isEqualTo(200);
+            assertThat(hidden.body().path("items").size()).as("Hidden fields must not match search: %s",search).isZero();
+            assertThat(hidden.body().path("totalElements").asLong()).isZero();
+        }
+        Reply visible=call("GET","/api/v1/notifications?status=CANCELLED&size=1&search="+event,null,token);
+        assertThat(visible.status()).isEqualTo(200);
+        assertThat(visible.body().path("items").size()).isEqualTo(1);
+        assertThat(visible.body().path("totalElements").asLong()).isEqualTo(1);
+        JsonNode payload=visible.body().path("items").get(0).path("payload");
+        assertThat(payload.path("detailsUnavailable").asBoolean()).isTrue();
+        assertThat(payload.has("reason")).isFalse();
+        assertThat(payload.has("actorId")).isFalse();
+        assertThat(payload.path("removeFromActiveWork").asBoolean()).isTrue();
+    }
+
+    @Test void givenCorrectedStationWhenLotCancelledThenItsOfflineOperatorsReceiveDurableMinimalNotices() throws Exception {
+        String admin=login("admin","PC");
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID station=UUID.randomUUID(),process=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Corrected station')",station,"BDD-CORRECT-"+station);
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,'Corrected process',?)",process,"BDD-CORRECT-"+process,station);
+        var corrected=new BackendFixture(f.actor(),station,process,process,f.style(),f.lot(),f.visit(),f.execution(),f.trolley(),null);
+        UUID user=givenAssignedRecipient(corrected,admin),offShift=givenAssignedRecipient(corrected,admin);
+        UUID unrelated=givenCancellationPersona("PROCESS_MANAGER",admin),disabled=givenAssignedRecipient(corrected,admin);
+        jdbc.update("update user_process_assignments set active_on_shift=false where user_id=?",offShift);
+        jdbc.update("update users set enabled=false where id=?",disabled);
+        assertThat(call("POST","/api/v1/station-visits/"+f.visit()+"/wrong-station-override",Map.of("actualStationId",station,"reason","Correction"),admin).status()).isEqualTo(200);
+        production.cancelLot(f.lot(),"Cancelled after station correction",f.actor());
+        UUID event=cancellationEvent(f.lot());
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event)).isTrue();
+        assertThat(jdbc.queryForList("select recipient_user_id from notifications where source_event_id=?",UUID.class,event))
+                .contains(user,offShift).doesNotContain(unrelated,disabled).doesNotHaveDuplicates();
+        assertThat(jdbc.queryForObject("select count(*) from notification_deliveries where source_event_id=? and station_id=?",Integer.class,event,station)).isEqualTo(1);
+        String username=jdbc.queryForObject("select username from users where id=?",String.class,user);
+        Reply history=call("GET","/api/v1/notifications?status=CANCELLED&search="+f.lot(),null,login(username,"PAD"));
+        assertThat(history.status()).isEqualTo(200);
+        assertThat(history.body().path("items").size()).isEqualTo(1);
+        JsonNode payload=history.body().path("items").get(0).path("payload");
+        assertThat(payload.path("removeFromActiveWork").asBoolean()).isTrue();
+        assertThat(payload.path("reason").asText()).isEqualTo("Cancelled after station correction");
+        assertThat(payload.has("processExecutions")).isFalse();
+        assertThat(payload.has("currentProcessId")).isFalse();
+        jdbc.update("delete from user_process_assignments where user_id=?",offShift);
+        UUID delivery=jdbc.queryForObject("select id from notification_deliveries where source_event_id=? and recipient_user_id=?",UUID.class,event,offShift);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+        assertThat(jdbc.queryForObject("select discarded_at is not null from notification_deliveries where id=?",Boolean.class,delivery)).isTrue();
+        assertThat(json.valueToTree(notifications.mine(offShift,List.of("CANCELLED")).items().getFirst().get("payload"))
+                .path("detailsUnavailable").asBoolean()).isTrue();
+    }
+
+    private UUID cancellationEvent(UUID lot) {
+        var events=jdbc.queryForList("select id from outbox_events where aggregate_id=? and event_type='LOT_CANCELLED'",UUID.class,lot);
+        assertThat(events).hasSize(1);
+        return events.getFirst();
+    }
+
+    @Test void givenInvolvedUsersAndStationsWhenLotCancelledThenOnlyRelevantAudienceReceivesMinimalCancellationNotice() throws Exception {
+        String admin=login("admin","PC");
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID previous=givenAssignedRecipient(f,admin);
+        UUID assigned=givenAssignedRecipient(new BackendFixture(f.actor(),f.station(),f.secondProcess(),f.process(),f.style(),f.lot(),f.visit(),f.execution(),f.trolley(),null),admin);
+        UUID owner=givenCancellationPersona("STYLE_CONFIGURATOR",admin);
+        UUID manager=givenCancellationPersona("TOP_MANAGER",admin);
+        UUID unrelated=givenCancellationPersona("PROCESS_MANAGER",admin);
+        UUID unrelatedProcess=UUID.randomUUID();
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,'Unrelated process at original station',?)",
+                unrelatedProcess,"OTHER-"+unrelatedProcess,f.station());
+        jdbc.update("insert into user_process_assignments(user_id,process_id,active_on_shift) values (?,?,true)",unrelated,unrelatedProcess);
+        UUID disabled=givenAssignedRecipient(f,admin);
+        givenNotification(f,disabled);
+        jdbc.update("update users set enabled=false where id=?",disabled);
+        jdbc.update("update styles set created_by=? where id=?",owner,f.style());
+        notifications.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station(),"visitId",f.visit()));
+        jdbc.update("delete from user_process_assignments where user_id=?",previous);
+        UUID futureStation=UUID.randomUUID(),route=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Upcoming cancelled station')",futureStation,"CANCEL-FUTURE-"+futureStation);
+        jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no) values (?,?,?,2)",route,f.lot(),futureStation);
+        production.cancelLot(f.lot(),"Customer cancelled production",f.actor());
+        production.cancelLot(f.lot(),"Repeated request",f.actor());
+        UUID event=cancellationEvent(f.lot());
+        var outbox=com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX;
+        assertThat(notificationWorker.attempt(outbox,event)).isTrue();
+        assertThat(notificationWorker.attempt(outbox,event)).isFalse();
+        var recipients=jdbc.queryForList("select recipient_user_id from notifications where source_event_id=?",UUID.class,event);
+        assertThat(recipients).contains(previous,assigned,owner,manager,f.actor()).doesNotContain(unrelated,disabled).doesNotHaveDuplicates();
+        assertThat(jdbc.queryForList("select station_id from notification_deliveries where source_event_id=? and station_id is not null",UUID.class,event))
+                .contains(f.station(),futureStation).doesNotHaveDuplicates();
+        var body=notifications.readPayload(jdbc.queryForObject("select payload::text from notifications where source_event_id=? and recipient_user_id=?",String.class,event,previous));
+        assertThat(body).containsEntry("eventType","LOT_CANCELLED").containsEntry("lotId",f.lot().toString())
+                .containsEntry("lotStatus","CANCELLED").containsEntry("reason","Customer cancelled production")
+                .containsEntry("actorId",f.actor().toString()).containsEntry("removeFromActiveWork",true)
+                .containsEntry("incoming",false).containsEntry("readyForHandoff",false);
+        assertThat(body.get("cancelledAt")).isNotNull();
+        assertThat(body).doesNotContainKeys("processExecutions","currentProcessId","nextProcessId","recipientUserIds","stationIds");
+        clearInvocations(messaging);
+        deliverForLot(f.lot());
+        var sent=ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/stations/"+futureStation),sent.capture());
+        assertThat(json.valueToTree(sent.getValue()).path("eventType").asText()).isEqualTo("LOT_CANCELLED");
+        var rest=json.valueToTree(notifications.mine(previous,List.of("CANCELLED")).items().stream()
+                .filter(row->row.get("event_type").equals("LOT_CANCELLED")).findFirst().orElseThrow().get("payload"));
+        assertThat(rest.path("removeFromActiveWork").asBoolean()).isTrue();
+        assertThat(rest.has("processExecutions")).isFalse();
+        assertThat(rest.path("actorId").asText()).isEqualTo(f.actor().toString());
+        String managerName=jdbc.queryForObject("select username from users where id=?",String.class,manager);
+        Reply managerHistory=call("GET","/api/v1/notifications?status=CANCELLED&search="+f.lot(),null,login(managerName,"PC"));
+        assertThat(managerHistory.status()).as(managerHistory.body().toString()).isEqualTo(200);
+        assertThat(managerHistory.body().path("items").size()).isEqualTo(1);
+        assertThat(managerHistory.body().path("items").get(0).path("event_type").asText()).isEqualTo("LOT_CANCELLED");
+    }
+
+    @Test void givenCancellationTransportFailureWhenRetriedThenCancelledLotStillDeliversOnceWithoutDuplicatingHistory() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID user=givenAssignedRecipient(f,login("admin","PC"));
+        String username=jdbc.queryForObject("select username from users where id=?",String.class,user);
+        notifications.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station(),"visitId",f.visit()));
+        production.cancelLot(f.lot(),"Cancel before delivery",f.actor());
+        UUID event=cancellationEvent(f.lot());
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event)).isTrue();
+        UUID delivery=jdbc.queryForObject("select id from notification_deliveries where source_event_id=? and recipient_user_id=?",UUID.class,event,user);
+        org.mockito.Mockito.doThrow(new IllegalStateException("Broker unavailable")).when(messaging)
+                .convertAndSendToUser(eq(username),eq("/queue/events"),org.mockito.ArgumentMatchers.any(Object.class));
+        try {
+            assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isFalse();
+            assertThat(jdbc.queryForObject("select attempt_count from notification_deliveries where id=? and discarded_at is null",Integer.class,delivery)).isEqualTo(1);
+        } finally { org.mockito.Mockito.reset(messaging); }
+        jdbc.update("update notification_deliveries set next_attempt_at=now() where id=?",delivery);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isFalse();
+        assertThat(jdbc.queryForObject("select count(*) from notifications where source_event_id=? and recipient_user_id=?",Integer.class,event,user)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from notification_deliveries where lot_id=? and event_type<>'LOT_CANCELLED' and delivered_at is null and discarded_at is null",Integer.class,f.lot())).isZero();
+    }
+
+    @Test void givenCancellationQueuedWhenAccountDisabledOrManagerAuthorityRevokedThenPrivateDeliveryIsDiscarded() throws Exception {
+        String admin=login("admin","PC");
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID user=givenAssignedRecipient(f,admin),manager=givenCancellationPersona("TOP_MANAGER",admin);
+        production.cancelLot(f.lot(),"Cancel with changing access",f.actor());
+        UUID event=cancellationEvent(f.lot());
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event)).isTrue();
+        jdbc.update("update users set enabled=false where id=?",user);
+        jdbc.update("update user_roles set role_id=(select id from roles where code='PROCESS_MANAGER') where user_id=?",manager);
+        clearInvocations(messaging);
+        for(UUID recipient:List.of(user,manager)) {
+            UUID delivery=jdbc.queryForObject("select id from notification_deliveries where source_event_id=? and recipient_user_id=?",UUID.class,event,recipient);
+            assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+            assertThat(jdbc.queryForObject("select discarded_at is not null from notification_deliveries where id=?",Boolean.class,delivery)).isTrue();
+        }
+        org.mockito.Mockito.verifyNoInteractions(messaging);
+    }
+
+    @Test void givenDeliveredRouteNoticeWhenRevisingUnstartedLotAgainThenHistorySurvivesAndOldReferencesAreCleared() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID ready=production.createLot(f.style(),10,f.actor());
+        revisions.revise(f.style(),"First",List.of(f.process(),f.secondProcess()),10,"First revision",StyleRevisionService.Scope.UNSTARTED,f.actor(),"NW");
+        UUID event=jdbc.queryForObject("select id from outbox_events where aggregate_id=? and event_type='STYLE_ROUTE_CHANGED'",UUID.class,ready);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event)).isTrue();
+        UUID delivery=jdbc.queryForObject("select id from notification_deliveries where source_event_id=?",UUID.class,event);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+        String snapshot=jdbc.queryForObject("select payload::text from notification_deliveries where id=?",String.class,delivery);
+        revisions.revise(f.style(),"Second",List.of(f.process(),f.secondProcess()),10,"Second revision",StyleRevisionService.Scope.UNSTARTED,f.actor(),"NW");
+        assertThat(jdbc.queryForObject("select payload::text from notification_deliveries where id=? and visit_id is null and execution_id is null and delivered_at is not null",String.class,delivery)).isEqualTo(snapshot);
+        assertThat(jdbc.queryForObject("select count(*) from lot_route_revisions where lot_id=?",Integer.class,ready)).isEqualTo(2);
+    }
+
+    @Test void givenQueuedNoticeWhenStationCorrectedThenOnlyCorrectedStationReceivesItsPayload() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        notifications.lotUpdated(f.lot());
+        UUID oldDelivery=jdbc.queryForObject("select id from notification_deliveries where lot_id=? and station_id=?",UUID.class,f.lot(),f.station());
+        UUID corrected=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Corrected station')",corrected,"CORRECTED-"+corrected);
+        String admin=login("admin","PC");
+        Reply response=call("POST","/api/v1/station-visits/"+f.visit()+"/wrong-station-override",Map.of("actualStationId",corrected,"reason","Correct receiving station"),admin);
+        assertThat(response.status()).as(response.body().toString()).isEqualTo(200);
+        clearInvocations(messaging);
+        notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,oldDelivery);
+        for(UUID event:jdbc.queryForList("select id from outbox_events where aggregate_id=? and published_at is null",UUID.class,f.lot())) {
+            notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event);
+        }
+        deliverForLot(f.lot());
+        org.mockito.Mockito.verify(messaging,org.mockito.Mockito.never()).convertAndSend(eq("/topic/stations/"+f.station()),org.mockito.ArgumentMatchers.any(Object.class));
+        var payload=ArgumentCaptor.forClass(Object.class);
+        org.mockito.Mockito.verify(messaging,org.mockito.Mockito.atLeastOnce()).convertAndSend(eq("/topic/stations/"+corrected),payload.capture());
+        assertThat(payload.getAllValues()).allSatisfy(body -> assertThat(json.valueToTree(body).path("destinationStationId").asText()).isEqualTo(corrected.toString()));
+        assertThat(jdbc.queryForObject("select discarded_at is not null from notification_deliveries where id=?",Boolean.class,oldDelivery)).isTrue();
+    }
+
+    @Test void givenIncomingNoticeWhenLotReceivedThenRestMarksTheNoticeHistoricalAndClearsPhaseFlags() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID user=givenAssignedRecipient(f,login("admin","PC"));
+        notifications.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station(),"visitId",f.visit()));
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        var payload=json.valueToTree(notifications.mine(user,null).items().getFirst().get("payload"));
+        assertThat(payload.path("lotStatus").asText()).isEqualTo("AT_STATION");
+        assertThat(payload.path("incoming").asBoolean()).isFalse();
+        assertThat(payload.path("readyForHandoff").asBoolean()).isFalse();
+        assertThat(payload.path("historical").asBoolean()).isTrue();
+        assertThat(payload.path("executionId").asText()).isEqualTo(f.execution().toString());
+    }
+
+    @Test void givenQueuedDeliveryWhenStationChangesWithoutInvalidationThenDestinationBindingStillPreventsOldTopicDelivery() {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        notifications.lotUpdated(f.lot());
+        UUID delivery=jdbc.queryForObject("select id from notification_deliveries where lot_id=? and station_id=?",UUID.class,f.lot(),f.station());
+        UUID corrected=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Corrected station')",corrected,"BINDING-"+corrected);
+        jdbc.update("update station_visits set station_id=?,version=version+1 where id=?",corrected,f.visit());
+        clearInvocations(messaging);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+        org.mockito.Mockito.verifyNoInteractions(messaging);
+        assertThat(jdbc.queryForObject("select discarded_at is not null from notification_deliveries where id=?",Boolean.class,delivery)).isTrue();
+    }
+
+    @Test void givenPendingRouteNoticeWhenRouteRebuiltThenAlertIsDiscardedAndOriginalHistoryRemainsReadable() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID user=givenAssignedRecipient(f,login("admin","PC"));
+        UUID ready=production.createLot(f.style(),10,f.actor());
+        var revision=revisions.revise(f.style(),"First",List.of(f.process(),f.secondProcess()),10,"First revision",StyleRevisionService.Scope.UNSTARTED,f.actor(),"NW");
+        UUID event=jdbc.queryForObject("select id from outbox_events where aggregate_id=? and event_type='STYLE_ROUTE_CHANGED'",UUID.class,ready);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,event)).isTrue();
+        UUID delivery=jdbc.queryForObject("select id from notification_deliveries where source_event_id=? and recipient_user_id=?",UUID.class,event,user);
+        String oldExecution=jdbc.queryForObject("select payload->>'executionId' from notifications where source_event_id=? and recipient_user_id=?",String.class,event,user);
+        revisions.revise(f.style(),"Second",List.of(f.process(),f.secondProcess()),10,"Second revision",StyleRevisionService.Scope.UNSTARTED,f.actor(),"NW");
+        clearInvocations(messaging);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+        org.mockito.Mockito.verifyNoInteractions(messaging);
+        var body=json.valueToTree(notifications.mine(user,null).items().getFirst().get("payload"));
+        assertThat(body.path("historical").asBoolean()).isTrue();
+        assertThat(body.path("executionId").asText()).isEqualTo(oldExecution);
+        assertThat(body.path("processExecutions").get(0).path("id").asText()).isEqualTo(oldExecution);
+        assertThat(body.path("styleRevisionId").asText()).isEqualTo(revision.revisionId().toString());
+        assertThat(body.path("reason").asText()).isEqualTo("First revision");
+    }
+
+    @Test void givenVersion16DatabaseWhenMigratingThenLegacyHistorySurvivesAndNewDeliveryReferencesAreOptional() throws Exception {
+        String schema="notice_upgrade_"+UUID.randomUUID().toString().replace("-","");
+        var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("16").load().migrate();
+        var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+        UUID user=UUID.randomUUID(),station=UUID.randomUUID(),process=UUID.randomUUID(),style=UUID.randomUUID(),lot=UUID.randomUUID();
+        UUID route=UUID.randomUUID(),visit=UUID.randomUUID(),execution=UUID.randomUUID(),event=UUID.randomUUID(),revision=UUID.randomUUID(),delivery=UUID.randomUUID();
+        old.update("insert into users(id,username,display_name,password_hash) values (?,'upgrade','Upgrade','unused')",user);
+        old.update("insert into stations(id,code,name) values (?,'UPGRADE','Upgrade')",station);
+        old.update("insert into processes(id,code,name,station_id) values (?,'UPGRADE','Upgrade',?)",process,station);
+        old.update("insert into styles(id,style_number,status) values (?,'UPGRADE','RELEASED')",style);
+        old.update("insert into lots(id,style_id,lot_number,quantity,status) values (?,?,'UPGRADE-001',10,'READY')",lot,style);
+        old.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no) values (?,?,?,1)",route,lot,station);
+        old.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'EXPECTED')",visit,lot,route,station);
+        old.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status) values (?,?,?,1,'PENDING')",execution,visit,process);
+        old.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload,published_at) values (?,'LOT',?,1,'STYLE_ROUTE_CHANGED',jsonb_build_object('styleRevisionId',?::uuid,'reason','Original reason','nextProcessReason','Unsafe future detail'),now())",event,lot,revision);
+        UUID legacyNotice=UUID.randomUUID();
+        old.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'STYLE_ROUTE_CHANGED',jsonb_build_object('reason','Original reason','styleRevisionId',?::uuid))",legacyNotice,user,revision);
+        String legacyPayload=old.queryForObject("select payload::text from notifications where id=?",String.class,legacyNotice);
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
+        assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("17");
+        assertThat(old.queryForObject("select payload::text from notifications where id=? and source_event_id is null",String.class,legacyNotice)).isEqualTo(legacyPayload);
+        old.update("insert into notification_deliveries(id,source_event_id,delivery_key,station_id,lot_id,visit_id,execution_id,event_type,payload,delivered_at) values (?,?,'station:upgrade',?,?,?,?,'STYLE_ROUTE_CHANGED',?::jsonb,now())",delivery,event,station,lot,visit,execution,legacyPayload);
+        old.update("delete from station_visits where id=?",visit);
+        assertThat(old.queryForObject("select visit_id is null and execution_id is null and delivered_at is not null from notification_deliveries where id=?",Boolean.class,delivery)).isTrue();
+        assertThat(old.queryForObject("select payload::text from notification_deliveries where id=?",String.class,delivery)).isEqualTo(legacyPayload);
+        old.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload) values (?,'LOT',?,1,'LOT_CANCELLED','{}')",UUID.randomUUID(),lot);
+        assertThatThrownBy(()->old.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload) values (?,'LOT',?,2,'LOT_CANCELLED','{}')",UUID.randomUUID(),lot))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test void givenRouteChangeWhenPreparingAndDeliveringThenRevisionMetadataIsPreservedWithoutUnsafeSourceFields() {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID revision=UUID.randomUUID();
+        notifications.stationEvent(f.station(),"STYLE_ROUTE_CHANGED",Map.of("lotId",f.lot(),"styleRevisionId",revision,
+                "reason","Customer changed route","nextProcessReason","Must not leak another station's work"));
+        UUID delivery=jdbc.queryForObject("select id from notification_deliveries where lot_id=?",UUID.class,f.lot());
+        var saved=notifications.readPayload(jdbc.queryForObject("select payload::text from notification_deliveries where id=?",String.class,delivery));
+        assertThat(saved).containsEntry("styleRevisionId",revision.toString()).containsEntry("reason","Customer changed route");
+        assertThat(saved).doesNotContainKey("nextProcessReason");
+        clearInvocations(messaging);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY,delivery)).isTrue();
+        var payload=ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/stations/"+f.station()),payload.capture());
+        var sent=json.valueToTree(payload.getValue());
+        assertThat(sent.path("styleRevisionId").asText()).isEqualTo(revision.toString());
+        assertThat(sent.path("reason").asText()).isEqualTo("Customer changed route");
+        assertThat(sent.has("nextProcessReason")).isFalse();
+    }
+
+    @Test void givenRunningLotWhenCancelledThenReservationsAreReleasedAndPhysicalTagsRemainAssigned() {
+        BackendFixture f = givenDispatchedLot("DEVICES");
+        UUID machine = UUID.randomUUID();
+        jdbc.update("insert into machines(id,station_id,process_id,name,machine_type) values (?,?,?,'Cancellation washer','WASH')",
+                machine, f.station(), f.process());
+        String machineTag = "CANCEL-M-" + machine, trolleyTag = "CANCEL-T-" + f.trolley();
+        nfc.registerAndAssign(machineTag, "MACHINE", machine, f.actor(), "BDD");
+        nfc.registerAndAssign(trolleyTag, "TROLLEY", f.trolley(), f.actor(), "BDD");
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(
+                PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        machines.transition(f.execution(), "start", null, null, List.of(machineTag), f.actor());
+
+        production.cancelLot(f.lot(), "Customer cancelled", f.actor());
+        production.cancelLot(f.lot(), "Retry", f.actor());
+
+        assertThat(jdbc.queryForObject("select status from machines where id=?", String.class, machine)).isEqualTo("AVAILABLE");
+        assertThat(jdbc.queryForObject("select count(*) from process_machine_usage where process_execution_id=? and completed_at is null", Integer.class, f.execution())).isZero();
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?", String.class, f.execution())).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("select count(*) from process_state_events where process_execution_id=? and to_status='CANCELLED'", Integer.class, f.execution())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from lot_trolley_assignments where lot_id=? and released_at is null", Integer.class, f.lot())).isZero();
+        assertThat(jdbc.queryForObject("select trolley_id from nfc_tags where uid=? and active", UUID.class, trolleyTag.toUpperCase(Locale.ROOT))).isEqualTo(f.trolley());
+        assertThat(jdbc.queryForObject("select machine_id from nfc_tags where uid=? and active", UUID.class, machineTag.toUpperCase(Locale.ROOT))).isEqualTo(machine);
+        assertThatThrownBy(() -> machines.transition(f.execution(), "resume", null, null, List.of(), f.actor())).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test void givenFirstProcessWhenCompletedThenOnlyImmediateNextProcessBecomesReady() {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(
+                PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        machines.transition(f.execution(), "start", null, f.tag(), List.of(), f.actor());
+        machines.transition(f.execution(), "complete", null, null, List.of(), f.actor());
+        var events = jdbc.queryForList("select payload->>'processId' process from outbox_events where aggregate_id=? and event_type='WORK_READY'", f.lot());
+        assertThat(events).hasSize(1);
+        assertThat(events.getFirst().get("process")).isEqualTo(f.secondProcess().toString());
+    }
+
+    @Test void givenLotAtLaterStationWhenPublishingThenPreviousStationReceivesNoExecutionDetails() {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID station = UUID.randomUUID(), process = UUID.randomUUID(), route = UUID.randomUUID(), visit = UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Later station')", station, "NEXT-" + station);
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,'Later process',?)", process, "NEXT-P-" + process, station);
+        jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no,status) values (?,?,?,2,'DISPATCHED')", route, f.lot(), station);
+        jdbc.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'DISPATCHED')", visit, f.lot(), route, station);
+        jdbc.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status) values (?,?,?,1,'PENDING')", UUID.randomUUID(), visit, process);
+        jdbc.update("update lots set current_route_sequence=2 where id=?", f.lot());
+        clearInvocations(messaging);
+        notifications.lotUpdated(f.lot());
+        deliverForLot(f.lot());
+        org.mockito.Mockito.verify(messaging, org.mockito.Mockito.never()).convertAndSend(
+                eq("/topic/stations/" + f.station()), org.mockito.ArgumentMatchers.any(Object.class));
+    }
+
+    private void deliverForLot(UUID lot) {
+        for (UUID id : jdbc.queryForList("select id from notification_deliveries where lot_id=? and delivered_at is null and discarded_at is null and failed_at is null", UUID.class, lot)) {
+            notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY, id);
+        }
+    }
+
+    @Test void givenPausedBlockedOrUnavailableMachineWhenCancellingThenMachineSafetyStateIsPreserved() {
+        for (String state : List.of("IN_PROGRESS", "PAUSED", "BLOCKED")) {
+            BackendFixture f = givenDispatchedLot("DEVICES");
+            UUID machine = UUID.randomUUID();
+            jdbc.update("insert into machines(id,station_id,process_id,name,machine_type) values (?,?,?,'Reserved machine','WASH')", machine,f.station(),f.process());
+            String tag="BDD-CANCEL-"+machine;
+            nfc.registerAndAssign(tag,"MACHINE",machine,f.actor(),"BDD");
+            placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+            machines.transition(f.execution(),"start",null,null,List.of(tag),f.actor());
+            if (!state.equals("IN_PROGRESS")) machines.transition(f.execution(),state.equals("PAUSED")?"pause":"block","Interruption",null,List.of(),f.actor());
+            String before=switch(state){case "IN_PROGRESS"->"DOWN";case "PAUSED"->"MAINTENANCE";default->"IN_USE";};
+            String expected=before.equals("IN_USE")?"AVAILABLE":before;
+            jdbc.update("update machines set status=? where id=?",before,machine);
+            production.cancelLot(f.lot(),"Cancelled interrupted lot",f.actor());
+            assertThat(jdbc.queryForObject("select status from machines where id=?",String.class,machine)).isEqualTo(expected);
+            assertThat(jdbc.queryForObject("select count(*) from process_machine_usage where machine_id=? and completed_at is null",Integer.class,machine)).isZero();
+        }
+    }
+
+    @Test void givenStoredLotWhenCancelledThenStorageClosesAndTaggedTrolleyCanBeReused() {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        String tag="REUSABLE-"+f.trolley();
+        nfc.registerAndAssign(tag,"TROLLEY",f.trolley(),f.actor(),"BDD");
+        UUID area=UUID.randomUUID(),unit=UUID.randomUUID();
+        jdbc.update("insert into storage_areas(id,station_id,code,name) values (?,?,?,'Waiting')",area,f.station(),"BDD-"+area);
+        jdbc.update("insert into storage_locations(id,station_id,storage_area_id,code,name) values (?,?,?,?,'Rack')",unit,f.station(),area,"BDD-"+unit);
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.STORAGE,null,unit));
+        production.cancelLot(f.lot(),"Cancel stored lot",f.actor());
+        assertThat(jdbc.queryForObject("select count(*) from storage_occupancies where lot_id=? and retrieved_at is null",Integer.class,f.lot())).isZero();
+        UUID another=production.createLot(f.style(),10,f.actor());
+        operations.linkTrolley(another,f.trolley(),f.actor());
+        assertThat(operations.resolveNfc(tag).get("lot_id")).isEqualTo(another);
+        assertThat(jdbc.queryForObject("select cancelled_at is not null and completed_at is null from process_executions where id=?",Boolean.class,f.execution())).isTrue();
+    }
+
+    @Test void givenCompletedProcessWhenCancellingLotThenSuccessfulHistoryIsUnchanged() {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,f.tag(),List.of(),f.actor());
+        machines.transition(f.execution(),"complete",null,null,List.of(),f.actor());
+        var before=jdbc.queryForMap("select status,started_at,completed_at,operator_id,version from process_executions where id=?",f.execution());
+        production.cancelLot(f.lot(),"Cancel remaining work",f.actor());
+        assertThat(jdbc.queryForMap("select status,started_at,completed_at,operator_id,version from process_executions where id=?",f.execution())).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from process_executions where station_visit_id=? and status='CANCELLED'",Integer.class,f.visit())).isEqualTo(1);
+    }
+
+    @Test void givenCancellationTransactionWhenRolledBackThenTrolleyAndExecutionReservationsRemain() {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        var tx=new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            production.cancelLot(f.lot(),"Rollback scenario",f.actor());
+            throw new IllegalStateException("Injected failure after resource cleanup");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("DISPATCHED");
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("select trolley_id from lot_trolley_assignments where lot_id=? and released_at is null",UUID.class,f.lot())).isEqualTo(f.trolley());
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?",String.class,f.trolley())).isEqualTo("IN_USE");
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=? and event_type='LOT_CANCELLED'",Integer.class,f.lot())).isZero();
+    }
+
+    @Test void givenCompletionRacingCancellationWhenBothFinishThenNoMachineReservationRemains() throws Exception {
+        BackendFixture f=givenDispatchedLot("DEVICES");
+        UUID machine=UUID.randomUUID();
+        jdbc.update("insert into machines(id,station_id,process_id,name,machine_type) values (?,?,?,'Concurrent washer','WASH')",machine,f.station(),f.process());
+        String tag="CONCURRENT-"+machine;
+        nfc.registerAndAssign(tag,"MACHINE",machine,f.actor(),"BDD");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,null,List.of(tag),f.actor());
+        CountDownLatch start=new CountDownLatch(1);
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var complete=pool.submit(() -> {
+                start.await();
+                try { machines.transition(f.execution(),"complete",null,null,List.of(),f.actor()); }
+                catch(BusinessRuleException ex) { assertThat(ex.code()).isEqualTo("PROCESS_NOT_AT_STATION"); }
+                return true;
+            });
+            var cancel=pool.submit(() -> { start.await(); production.cancelLot(f.lot(),"Concurrent cancellation",f.actor()); return true; });
+            start.countDown();
+            assertThat(complete.get(20,TimeUnit.SECONDS)).isTrue();
+            assertThat(cancel.get(20,TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("select status from machines where id=?",String.class,machine)).isEqualTo("AVAILABLE");
+        assertThat(jdbc.queryForObject("select count(*) from process_machine_usage where machine_id=? and completed_at is null",Integer.class,machine)).isZero();
+    }
+
+    @Test void givenLegacyCancelledLotWhenMigratingThenStrandedMachineUsageIsRepaired() {
+        String schema="cancel_upgrade_"+UUID.randomUUID().toString().replace("-","");
+        var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("16").load().migrate();
+        var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+        UUID station=UUID.randomUUID(),process=UUID.randomUUID(),style=UUID.randomUUID(),lot=UUID.randomUUID();
+        UUID route=UUID.randomUUID(),visit=UUID.randomUUID(),execution=UUID.randomUUID(),machine=UUID.randomUUID();
+        old.update("insert into stations(id,code,name) values (?,'UPGRADE','Upgrade')",station);
+        old.update("insert into processes(id,code,name,station_id,nfc_mode) values (?,'UPGRADE','Upgrade',?,'DEVICES')",process,station);
+        old.update("insert into styles(id,style_number,status) values (?,'UPGRADE','IN_PRODUCTION')",style);
+        old.update("insert into lots(id,style_id,lot_number,quantity,status,cancelled_at,cancellation_reason) values (?,?,'UPGRADE-001',10,'CANCELLED',now(),'Legacy cancellation')",lot,style);
+        old.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no) values (?,?,?,1)",route,lot,station);
+        old.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'RECEIVED')",visit,lot,route,station);
+        old.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status,started_at) values (?,?,?,1,'IN_PROGRESS',now()-interval '1 hour')",execution,visit,process);
+        old.update("insert into machines(id,station_id,process_id,name,machine_type,status) values (?,?,?,'Legacy machine','WASH','IN_USE')",machine,station,process);
+        old.update("insert into process_machine_usage(id,process_execution_id,machine_id,started_at) values (?,?,?,now()-interval '1 hour')",UUID.randomUUID(),execution,machine);
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
+        assertThat(old.queryForObject("select status from machines where id=?",String.class,machine)).isEqualTo("AVAILABLE");
+        assertThat(old.queryForObject("select status from process_executions where id=?",String.class,execution)).isEqualTo("CANCELLED");
+        assertThat(old.queryForObject("select count(*) from process_machine_usage where machine_id=? and completed_at is null",Integer.class,machine)).isZero();
+        assertThat(old.queryForObject("select count(*) from process_state_events where process_execution_id=? and to_status='CANCELLED'",Integer.class,execution)).isEqualTo(1);
+    }
+
+    @Test void givenCompletedStationWhenHandingOffThenOnlyNextStationsFirstProcessIsAlertedBeforeDispatch() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID nextStation = UUID.randomUUID(), laterStation = UUID.randomUUID();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID(), later = UUID.randomUUID();
+        UUID nextRoute = UUID.randomUUID(), laterRoute = UUID.randomUUID(), nextVisit = UUID.randomUUID(), laterVisit = UUID.randomUUID();
+        UUID firstExecution = UUID.randomUUID(), secondExecution = UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Next'),(?,?,'Later')", nextStation,"BDD-N-"+nextStation,laterStation,"BDD-L-"+laterStation);
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,'B1',?),(?,?,'B2',?),(?,?,'C1',?)",first,"BDD-"+first,nextStation,second,"BDD-"+second,nextStation,later,"BDD-"+later,laterStation);
+        jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no) values (?,?,?,2),(?,?,?,3)",nextRoute,f.lot(),nextStation,laterRoute,f.lot(),laterStation);
+        jdbc.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'EXPECTED'),(?,?,?,?,'EXPECTED')",nextVisit,f.lot(),nextRoute,nextStation,laterVisit,f.lot(),laterRoute,laterStation);
+        jdbc.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status) values (?,?,?,1,'PENDING'),(?,?,?,2,'PENDING'),(?,?,?,1,'PENDING')",firstExecution,nextVisit,first,secondExecution,nextVisit,second,UUID.randomUUID(),laterVisit,later);
+        UUID nextUser = givenAssignedRecipient(new BackendFixture(f.actor(),nextStation,first,second,f.style(),f.lot(),nextVisit,firstExecution,f.trolley(),null), admin);
+        UUID secondUser = givenAssignedRecipient(new BackendFixture(f.actor(),nextStation,second,first,f.style(),f.lot(),nextVisit,secondExecution,f.trolley(),null), admin);
+        UUID laterUser = givenAssignedRecipient(new BackendFixture(f.actor(),laterStation,later,later,f.style(),f.lot(),laterVisit,firstExecution,f.trolley(),null), admin);
+        String secondTag = "BDD-SECOND-"+f.secondProcess();
+        nfc.registerAndAssign(secondTag,"PROCESS",f.secondProcess(),f.actor(),"BDD");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,f.tag(),List.of(),f.actor());
+        machines.transition(f.execution(),"complete",null,null,List.of(),f.actor());
+        UUID a2 = jdbc.queryForObject("select id from process_executions where station_visit_id=? and sequence_no=2",UUID.class,f.visit());
+        machines.transition(a2,"start",null,secondTag,List.of(),f.actor());
+        machines.transition(a2,"complete",null,null,List.of(),f.actor());
+        UUID ready = jdbc.queryForObject("select id from outbox_events where aggregate_id=? and event_type='WORK_READY' and payload->>'executionId'=?",UUID.class,f.lot(),firstExecution.toString());
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,ready)).isTrue();
+        assertThat(jdbc.queryForList("select recipient_user_id from notifications where source_event_id=?",UUID.class,ready)).containsExactly(nextUser).doesNotContain(secondUser,laterUser);
+        JsonNode body = json.readTree(jdbc.queryForObject("select payload::text from notifications where source_event_id=?",String.class,ready));
+        assertThat(body.path("readyForHandoff").asBoolean()).isTrue();
+        assertThat(body.path("incoming").asBoolean()).isFalse();
+        assertThat(body.path("processExecutions").size()).isEqualTo(1);
+        assertThat(body.path("processExecutions").get(0).path("process_id").asText()).isEqualTo(first.toString());
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("READY_FOR_DISPATCH");
+        operations.linkTrolley(f.lot(),f.trolley(),f.actor());
+        operations.dispatch(f.lot(),f.actor());
+        UUID incoming = jdbc.queryForObject("select id from outbox_events where aggregate_id=? and event_type='INCOMING_LOT' and payload->>'visitId'=?",UUID.class,f.lot(),nextVisit.toString());
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX,incoming)).isTrue();
+        assertThat(jdbc.queryForObject("select (payload->>'incoming')::boolean from notifications where source_event_id=? and recipient_user_id=?",Boolean.class,incoming,nextUser)).isTrue();
+        var history=notifications.mine(nextUser,null).items();
+        var oldReady=json.valueToTree(history.stream().filter(row -> row.get("event_type").equals("WORK_READY")).findFirst().orElseThrow().get("payload"));
+        var currentIncoming=json.valueToTree(history.stream().filter(row -> row.get("event_type").equals("INCOMING_LOT")).findFirst().orElseThrow().get("payload"));
+        assertThat(oldReady.path("historical").asBoolean()).isTrue();
+        assertThat(oldReady.path("readyForHandoff").asBoolean()).isFalse();
+        assertThat(oldReady.path("incoming").asBoolean()).isFalse();
+        assertThat(currentIncoming.path("historical").asBoolean()).isFalse();
+        assertThat(currentIncoming.path("incoming").asBoolean()).isTrue();
+        deliverForLot(f.lot());
+        assertThat(jdbc.queryForObject("select count(*) from notification_deliveries where source_event_id=? and discarded_at is not null",Integer.class,ready)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("select count(*) from notification_deliveries where source_event_id=? and delivered_at is not null",Integer.class,incoming)).isEqualTo(2);
+    }
+
+    @Test void givenPoisonEventsWhenPublishingThenHealthyWorkContinuesAndFailuresReachRetryLimit() {
+        var queue = com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX;
+        UUID station = givenDispatchedLot("PROCESS").station();
+        List<UUID> poison = new ArrayList<>();
+        for (int index = 0; index < 50; index++) {
+            UUID id = UUID.randomUUID();
+            poison.add(id);
+            jdbc.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload,created_at) values (?,'TEST',?,1,'TEST','{\"destinationStationId\":\"invalid\"}', '2000-01-01')", id, station);
+        }
+        UUID healthy = UUID.randomUUID();
+        jdbc.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload,created_at) values (?,'TEST',?,1,'TEST',jsonb_build_object('destinationStationId',?::uuid),'2001-01-01')", healthy, station, station);
+        for (UUID id : notificationWorker.due(queue)) notificationWorker.attempt(queue, id);
+        assertThat(notificationWorker.due(queue)).contains(healthy).doesNotContainAnyElementsOf(poison);
+        assertThat(notificationWorker.attempt(queue, healthy)).isTrue();
+        assertThat(jdbc.queryForObject("select published_at is not null from outbox_events where id=?", Boolean.class, healthy)).isTrue();
+        jdbc.update("update outbox_events set published_at=null where id=?",healthy);
+        assertThat(notificationWorker.attempt(queue,healthy)).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from notification_deliveries where source_event_id=?",Integer.class,healthy)).isEqualTo(1);
+        UUID failed = poison.getFirst();
+        for (int attempt = 1; attempt < 5; attempt++) {
+            jdbc.update("update outbox_events set next_attempt_at=now() where id=?", failed);
+            notificationWorker.attempt(queue, failed);
+        }
+        assertThat(jdbc.queryForObject("select attempt_count from outbox_events where id=? and failed_at is not null", Integer.class, failed)).isEqualTo(5);
+        assertThat(notificationWorker.due(queue)).doesNotContain(failed);
+        UUID actor = jdbc.queryForObject("select id from users where username='admin'", UUID.class);
+        notificationWorker.requeue(queue, failed, actor, "Configuration repaired");
+        assertThat(jdbc.queryForObject("select attempt_count from outbox_events where id=? and failed_at is null", Integer.class, failed)).isZero();
+    }
+
+    @Test void givenTransportFailureWhenRetriedThenNotificationIsDurableAndNotDuplicated() throws Exception {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID user = givenAssignedRecipient(f, login("admin", "PC"));
+        String username = jdbc.queryForObject("select username from users where id=?", String.class, user);
+        notifications.incoming(f.station(), Map.of("lotId", f.lot(), "destinationStationId", f.station(), "visitId", f.visit()));
+        UUID delivery = jdbc.queryForObject("select id from notification_deliveries where lot_id=? and recipient_user_id=?", UUID.class, f.lot(), user);
+        UUID event = jdbc.queryForObject("select source_event_id from notification_deliveries where id=?", UUID.class, delivery);
+        org.mockito.Mockito.doThrow(new IllegalStateException("Transport unavailable")).when(messaging)
+                .convertAndSendToUser(eq(username), eq("/queue/events"), org.mockito.ArgumentMatchers.any(Object.class));
+        try {
+            assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY, delivery)).isFalse();
+            assertThat(jdbc.queryForObject("select count(*) from notifications where source_event_id=? and recipient_user_id=?", Integer.class, event, user)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select attempt_count from notification_deliveries where id=?", Integer.class, delivery)).isEqualTo(1);
+        } finally { org.mockito.Mockito.reset(messaging); }
+        jdbc.update("update notification_deliveries set next_attempt_at=now() where id=?", delivery);
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY, delivery)).isTrue();
+        assertThat(notificationWorker.attempt(com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.DELIVERY, delivery)).isFalse();
+        assertThat(jdbc.queryForObject("select count(*) from notifications where source_event_id=? and recipient_user_id=?", Integer.class, event, user)).isEqualTo(1);
+    }
+
+    @Test void givenDatabaseFailureWhenPreparingThenFailureIsRecordedOutsideAbortedTransaction() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        givenAssignedRecipient(f,login("admin","PC"));
+        UUID bad=UUID.randomUUID(),good=UUID.randomUUID();
+        // Outbox permits 100 characters; the 80-character notification field deliberately rejects this event.
+        jdbc.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload) values (?,'TEST',?,1,?,jsonb_build_object('destinationStationId',?::uuid))",bad,f.station(),"X".repeat(90),f.station());
+        jdbc.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload) values (?,'TEST',?,1,'VALID',jsonb_build_object('destinationStationId',?::uuid))",good,f.station(),f.station());
+        var queue=com.yesbee.nwtrack.notification.NotificationRetryWorker.Queue.OUTBOX;
+        assertThat(notificationWorker.attempt(queue,bad)).isFalse();
+        assertThat(jdbc.queryForObject("select attempt_count from outbox_events where id=?",Integer.class,bad)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from notifications where source_event_id=?",Integer.class,bad)).isZero();
+        assertThat(notificationWorker.attempt(queue,good)).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from notifications where source_event_id=?",Integer.class,good)).isEqualTo(1);
+    }
+
+    @Test void givenFailedEventWhenRecoveryRequestedThenOnlyAdministratorsCanRequeueAndActionIsAudited() throws Exception {
+        String admin=login("admin","PC");
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID user=givenAssignedRecipient(f,admin),event=UUID.randomUUID();
+        String username=jdbc.queryForObject("select username from users where id=?",String.class,user);
+        jdbc.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload,failed_at,attempt_count) values (?,'TEST',?,1,'TEST','{}',now(),5)",event,f.lot());
+        String path="/api/v1/notification-delivery/OUTBOX/"+event+"/retry";
+        assertThat(call("POST",path,Map.of("reason","Retry"),login(username,"PAD")).status()).isEqualTo(403);
+        assertThat(call("POST",path,Map.of("reason","Repaired configuration"),admin).status()).isEqualTo(200);
+        assertThat(call("POST",path,Map.of("reason","Already queued"),admin).status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where object_id=? and action='NOTIFICATION_REQUEUE'",Integer.class,event)).isEqualTo(1);
+    }
+
+    @Test void givenPreparedAlertWhenLotCancelledThenTransportDiscardsIt() throws Exception {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        givenAssignedRecipient(f, login("admin", "PC"));
+        notifications.incoming(f.station(), Map.of("lotId", f.lot(), "destinationStationId", f.station(), "visitId", f.visit()));
+        production.cancelLot(f.lot(), "Cancelled before delivery", f.actor());
+        clearInvocations(messaging);
+        deliverForLot(f.lot());
+        org.mockito.Mockito.verifyNoInteractions(messaging);
+        assertThat(jdbc.queryForObject("select count(*) from notification_deliveries where lot_id=? and delivered_at is null and discarded_at is null", Integer.class, f.lot())).isZero();
+    }
+
+    private record BackendFixture(UUID actor, UUID station, UUID process, UUID secondProcess,
+                                  UUID style, UUID lot, UUID visit, UUID execution, UUID trolley, String tag) {}
+
+    private BackendFixture givenDispatchedLot(String mode) {
+        String suffix = UUID.randomUUID().toString();
+        UUID actor = jdbc.queryForObject("select id from users where username='admin'", UUID.class);
+        UUID station = UUID.randomUUID(), process = UUID.randomUUID(), second = UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?)", station, "BDD-" + suffix, "BDD station");
+        jdbc.update("insert into processes(id,code,name,station_id,nfc_mode) values (?,?,?,?,?),(?,?,?,?,?)",
+                process, "BDD-P-" + suffix, "First work", station, mode,
+                second, "BDD-P2-" + suffix, "Second work", station, "PROCESS");
+        UUID style = production.createConfiguredStyle("BDD-" + suffix, "Behavior scenarios", actor, List.of(process, second));
+        production.release(style);
+        UUID lot = production.createLot(style, 10, actor);
+        UUID visit = jdbc.queryForObject("select id from station_visits where lot_id=?", UUID.class, lot);
+        UUID execution = jdbc.queryForObject("select id from process_executions where station_visit_id=? and sequence_no=1", UUID.class, visit);
+        UUID trolley = givenTrolley();
+        operations.linkTrolley(lot, trolley, actor);
+        operations.dispatch(lot, actor);
+        String tag = "BDD-TAG-" + suffix;
+        if ("PROCESS".equals(mode)) nfc.registerAndAssign(tag, "PROCESS", process, actor, "BDD");
+        return new BackendFixture(actor, station, process, second, style, lot, visit, execution, trolley, tag);
+    }
+
+    private UUID givenTrolley() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into trolleys(id,code) values (?,?)", id, "BDD-T-" + id);
+        return id;
+    }
+
+    private void givenNotification(BackendFixture f, UUID recipient) {
+        jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'INCOMING_LOT',?::jsonb)",
+                UUID.randomUUID(), recipient, "{\"lotId\":\"" + f.lot() + "\",\"lotStatus\":\"OLD\"}");
+    }
+
+    @Test void givenLotsWithDifferentStatusesWhenFilteringThenCountsSearchAndPaginationUseExactCurrentStatus() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID ready = production.createLot(f.style(), null, f.actor());
+        String path = "/api/v1/styles/" + f.style() + "/lots";
+        Reply filtered = call("GET", path + "?status=READY&size=1", null, admin);
+        assertThat(filtered.status()).isEqualTo(200);
+        assertThat(filtered.body().path("totalElements").asInt()).isEqualTo(1);
+        assertThat(filtered.body().path("items").get(0).path("id").asText()).isEqualTo(ready.toString());
+        Reply combined = call("GET", path + "?status=READY,DISPATCHED&status=READY&size=1&page=1", null, admin);
+        assertThat(combined.body().path("totalElements").asInt()).isEqualTo(2);
+        assertThat(combined.body().path("items").size()).isEqualTo(1);
+        assertThat(call("GET", path + "?status=READY&search=DISPATCHED", null, admin).body().path("totalElements").asInt()).isZero();
+        for (String endpoint : List.of(path, "/api/v1/lots", "/api/v1/notifications")) {
+            for (String status : List.of("ready", "READY,invalid", "READY,", "")) {
+                Reply invalid = call("GET", endpoint + "?status=" + status, null, admin);
+                assertThat(invalid.status()).as(endpoint + status).isEqualTo(400);
+                assertThat(invalid.body().path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+            }
+        }
+        givenNotification(f, f.actor());
+        jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'OTHER','{}'::jsonb)", UUID.randomUUID(), f.actor());
+        assertThat(call("GET", "/api/v1/notifications?status=DISPATCHED&search=" + f.lot(), null, admin).body().path("totalElements").asInt()).isEqualTo(1);
+        jdbc.update("update lots set status='IN_STORAGE' where id=?", f.lot());
+        assertThat(call("GET", "/api/v1/notifications?status=DISPATCHED&search=" + f.lot(), null, admin).body().path("totalElements").asInt()).isZero();
+        assertThat(call("GET", "/api/v1/notifications?status=IN_STORAGE&search=" + f.lot(), null, admin).body().path("totalElements").asInt()).isEqualTo(1);
+        String number = jdbc.queryForObject("select style_number from styles where id=?", String.class, f.style());
+        Reply styles = call("GET", "/api/v1/styles?search=" + number, null, admin);
+        assertThat(styles.body().path("items").get(0).path("total_quantity").asInt()).isEqualTo(10);
+    }
+
+    @Test void givenInitialHandoffWhenReplacingTrolleyThenVisitIsPreservedAndFailureRollsBack() throws Exception {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID replacement = givenTrolley();
+        var before = jdbc.queryForMap("select dispatched_at,version from station_visits where id=?", f.visit());
+        trolleyMappings.assign(f.lot(), replacement, f.actor(), true);
+        assertThat(jdbc.queryForObject("select trolley_id from lot_trolley_assignments where lot_id=? and released_at is null", UUID.class, f.lot())).isEqualTo(replacement);
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?", String.class, f.trolley())).isEqualTo("AVAILABLE");
+        assertThat(jdbc.queryForMap("select dispatched_at,version from station_visits where id=?", f.visit())).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=? and event_type='INCOMING_LOT'", Integer.class, f.lot())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where object_id=? and action='TROLLEY_REASSIGNED'", Integer.class, f.lot())).isEqualTo(1);
+        trolleyMappings.assign(f.lot(), replacement, f.actor(), true);
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where object_id=? and action='TROLLEY_REASSIGNED'", Integer.class, f.lot())).isEqualTo(1);
+        UUID inactive = givenTrolley();
+        jdbc.update("update trolleys set active=false where id=?", inactive);
+        assertThatThrownBy(() -> trolleyMappings.assign(f.lot(), inactive, f.actor(), true)).isInstanceOf(BusinessRuleException.class);
+        BackendFixture occupied = givenDispatchedLot("PROCESS");
+        assertThatThrownBy(() -> trolleyMappings.assign(f.lot(), occupied.trolley(), f.actor(), true)).isInstanceOf(BusinessRuleException.class);
+        assertThat(jdbc.queryForObject("select trolley_id from lot_trolley_assignments where lot_id=? and released_at is null", UUID.class, f.lot())).isEqualTo(replacement);
+        assertThatThrownBy(() -> trolleyMappings.unassign(f.lot(), f.actor())).isInstanceOf(BusinessRuleException.class);
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?", String.class, replacement)).isEqualTo("AVAILABLE");
+        assertThatThrownBy(() -> trolleyMappings.assign(f.lot(), f.trolley(), f.actor(), true)).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test void givenStoredWorkWhenStartingThenRetrievalIsRequiredAndSuccessfulStartReleasesTrolley() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID area = UUID.randomUUID(), unit = UUID.randomUUID();
+        jdbc.update("insert into storage_areas(id,station_id,code,name) values (?,?,?,'Waiting area')", area, f.station(), "BDD-A-" + area);
+        jdbc.update("insert into storage_locations(id,station_id,storage_area_id,code,name) values (?,?,?,?,'Rack 1')", unit, f.station(), area, "BDD-U-" + unit);
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.STORAGE, null, unit));
+        Reply blocked = call("POST", "/api/v1/process-executions/" + f.execution() + "/start", Map.of("processNfcUid", f.tag()), admin);
+        assertThat(blocked.status()).isEqualTo(409);
+        assertThat(blocked.body().path("code").asText()).isEqualTo("STORAGE_RETRIEVAL_REQUIRED");
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?", String.class, f.execution())).isEqualTo("PENDING");
+        UUID trolley = givenTrolley();
+        operations.retrieveStorage(unit, f.lot(), trolley, f.actor());
+        assertThatThrownBy(() -> machines.transition(f.execution(), "start", null, "WRONG", List.of(), f.actor())).isInstanceOf(BusinessRuleException.class);
+        assertThat(jdbc.queryForObject("select current_location_type from lots where id=?", String.class, f.lot())).isEqualTo("TROLLEY");
+        jdbc.update("update trolleys set active=false where id=?", trolley);
+        machines.transition(f.execution(), "start", null, f.tag(), List.of(), f.actor());
+        var lot = jdbc.queryForMap("select status,current_location_type,current_location_id from lots where id=?", f.lot());
+        assertThat(lot).containsEntry("status", "IN_PROCESS").containsEntry("current_location_type", "PROCESS_AREA").containsEntry("current_location_id", f.station());
+        assertThat(jdbc.queryForObject("select count(*) from lot_trolley_assignments where lot_id=? and released_at is null", Integer.class, f.lot())).isZero();
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?", String.class, trolley)).isEqualTo("INACTIVE");
+        int events = jdbc.queryForObject("select count(*) from lot_location_events where lot_id=? and location_type='PROCESS_AREA'", Integer.class, f.lot());
+        machines.transition(f.execution(), "pause", "Break", null, List.of(), f.actor());
+        machines.transition(f.execution(), "resume", null, null, List.of(), f.actor());
+        assertThat(jdbc.queryForObject("select count(*) from lot_location_events where lot_id=? and location_type='PROCESS_AREA'", Integer.class, f.lot())).isEqualTo(events);
+    }
+
+
+    private UUID givenAssignedRecipient(BackendFixture f, String admin) throws Exception {
+        String username = "bdd-user-" + UUID.randomUUID();
+        Reply reply = call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
+                "initialPassword", "ChangeMe123!", "role", "PROCESS_MANAGER"), admin);
+        assertThat(reply.status()).as(reply.body().toString()).isEqualTo(200);
+        UUID user = jdbc.queryForObject("select id from users where username=?", UUID.class, username);
+        jdbc.update("insert into user_process_assignments(user_id,process_id,active_on_shift) values (?,?,true)", user, f.process());
+        login(username, "PAD");
+        return user;
+    }
+
+    @Test void givenAssignedRecipientWhenNotificationsAreReadAndPublishedThenOnlyTheirExecutionsAreVisible() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID user = givenAssignedRecipient(f, admin);
+        String username = jdbc.queryForObject("select username from users where id=?", String.class, user);
+        clearInvocations(messaging);
+        notifications.incoming(f.station(), Map.of("lotId", f.lot(), "destinationStationId", f.station()));
+        deliverForLot(f.lot());
+        JsonNode stored = json.readTree(jdbc.queryForObject("select payload::text from notifications where recipient_user_id=? and payload->>'lotId'=?",
+                String.class, user, f.lot().toString()));
+        assertThat(stored.path("processExecutions").size()).isEqualTo(1);
+        assertThat(stored.path("processExecutions").get(0).path("process_id").asText()).isEqualTo(f.process().toString());
+        ArgumentCaptor<Object> userPayload = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSendToUser(eq(username), eq("/queue/events"), userPayload.capture());
+        assertThat(json.valueToTree(userPayload.getValue()).path("processExecutions").size()).isEqualTo(1);
+        ArgumentCaptor<Object> stationPayload = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/stations/" + f.station()), stationPayload.capture());
+        assertThat(json.valueToTree(stationPayload.getValue()).path("processExecutions").size()).isEqualTo(1);
+        String token = login(username, "PAD");
+        jdbc.update("update user_process_assignments set active_on_shift=false where user_id=?", user);
+        jdbc.update("update process_executions set status='SKIPPED',reason='Not needed' where id=?", f.execution());
+        Reply mine = call("GET", "/api/v1/notifications?search=" + f.lot(), null, token);
+        assertThat(mine.status()).as(mine.body().toString()).isEqualTo(200);
+        JsonNode payload = mine.body().path("items").get(0).path("payload");
+        assertThat(payload.path("processExecutions").size()).isEqualTo(1);
+        assertThat(payload.path("processExecutions").get(0).path("status").asText()).isEqualTo("SKIPPED");
+        assertThat(payload.path("currentProcessId").asText()).isEqualTo(f.process().toString());
+        assertThat(payload.path("currentProcessNfcMode").asText()).isEqualTo("PROCESS");
+        clearInvocations(messaging);
+        notifications.lotUpdated(f.lot());
+        deliverForLot(f.lot());
+        org.mockito.Mockito.verify(messaging, org.mockito.Mockito.never()).convertAndSendToUser(eq(username), eq("/queue/events"), org.mockito.ArgumentMatchers.any(Object.class));
+        for (String role : List.of("NW", "ADMIN_IT", "PRODUCTION_MANAGER", "TOP_MANAGER")) {
+            jdbc.update("update user_roles set role_id=(select id from roles where code=?) where user_id=?", role, user);
+            JsonNode global = json.valueToTree(notifications.mine(user, null).items().getFirst().get("payload"));
+            assertThat(global.path("processExecutions").size()).as(role).isEqualTo(1);
+        }
+        jdbc.update("update user_roles set role_id=(select id from roles where code='PROCESS_MANAGER') where user_id=?", user);
+        jdbc.update("update processes set active=false where id=?", f.process());
+        JsonNode inactive = json.valueToTree(notifications.mine(user, null).items().getFirst().get("payload"));
+        assertThat(inactive.path("processExecutions").isArray()).isTrue();
+        assertThat(inactive.path("processExecutions").size()).isZero();
+    }
+
+    @Test void givenSavedStorageLabelsWhenLotMovesThenRestAndBothLiveChannelsClearStaleLabels() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID user = givenAssignedRecipient(f, admin);
+        String username = jdbc.queryForObject("select username from users where id=?", String.class, user);
+        UUID area = UUID.randomUUID(), unit = UUID.randomUUID();
+        jdbc.update("insert into storage_areas(id,station_id,code,name) values (?,?,?,'Waiting area')", area, f.station(), "AREA-" + area);
+        jdbc.update("insert into storage_locations(id,station_id,storage_area_id,code,name,active) values (?,?,?,?,'Rack 1',false)", unit, f.station(), area, "RACK-" + unit);
+        jdbc.update("update lots set current_location_type='STORAGE',current_location_id=? where id=?", unit, f.lot());
+        notifications.incoming(f.station(), Map.of("lotId", f.lot(), "destinationStationId", f.station(), "visitId", f.visit()));
+        deliverForLot(f.lot());
+        jdbc.update("update notifications set payload=payload || '{\"storageUnitName\":\"STALE\"}'::jsonb where recipient_user_id=?", user);
+        String token = login(username, "PAD");
+        JsonNode payload = call("GET", "/api/v1/notifications?search=" + f.lot(), null, token).body().path("items").get(0).path("payload");
+        assertThat(payload.path("storageUnitName").asText()).isEqualTo("Rack 1");
+        assertThat(payload.path("storageAreaName").asText()).isEqualTo("Waiting area");
+        assertThat(payload.path("storageUnitCode").asText()).isEqualTo("RACK-" + unit);
+        assertThat(payload.path("storageAreaCode").asText()).isEqualTo("AREA-" + area);
+        jdbc.update("update lots set current_location_type='PROCESS_AREA',current_location_id=? where id=?", f.station(), f.lot());
+        clearInvocations(messaging);
+        notifications.lotUpdated(f.lot());
+        deliverForLot(f.lot());
+        ArgumentCaptor<Object> userPayload = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSendToUser(eq(username), eq("/queue/events"), userPayload.capture());
+        ArgumentCaptor<Object> topicPayload = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/stations/" + f.station()), topicPayload.capture());
+        JsonNode rest = call("GET", "/api/v1/notifications?search=" + f.lot(), null, token).body().path("items").get(0).path("payload");
+        for (JsonNode body : List.of(rest, json.valueToTree(userPayload.getValue()), json.valueToTree(topicPayload.getValue()))) {
+            for (String label : List.of("storageUnitName", "storageUnitCode", "storageAreaName", "storageAreaCode")) {
+                assertThat(body.has(label)).as(label).isTrue();
+                assertThat(body.path(label).isNull()).as(label).isTrue();
+            }
+        }
+    }
+
+    @Test void givenActiveMachineWhenPausedReplacedAndCompletedThenLiveLocationTracksOnlyActiveUsage() {
+        BackendFixture f = givenDispatchedLot("DEVICES");
+        UUID first = UUID.randomUUID(), replacement = UUID.randomUUID();
+        jdbc.update("insert into machines(id,station_id,process_id,name,machine_type) values (?,?,?,'First machine','WASH'),(?,?,?,'Replacement machine','WASH')",
+                first, f.station(), f.process(), replacement, f.station(), f.process());
+        String firstTag = "FIRST-" + first, replacementTag = "SECOND-" + replacement;
+        nfc.registerAndAssign(firstTag, "MACHINE", first, f.actor(), "BDD");
+        nfc.registerAndAssign(replacementTag, "MACHINE", replacement, f.actor(), "BDD");
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        assertThat(notifications.currentPayload(Map.of("lotId", f.lot())).get("currentMachineId")).isNull();
+        machines.transition(f.execution(), "start", null, null, List.of(firstTag), f.actor());
+        assertThat(notifications.currentPayload(Map.of("lotId", f.lot())).get("currentMachineId")).isEqualTo(first.toString());
+        machines.transition(f.execution(), "pause", "Break", null, List.of(), f.actor());
+        assertThat(notifications.currentPayload(Map.of("lotId", f.lot()))).containsEntry("currentMachineName", "First machine");
+        int before = jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=? and event_type='LOT_UPDATED'", Integer.class, f.lot());
+        machines.replaceMachine(f.execution(), firstTag, replacementTag, "Repair", f.actor());
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=? and event_type='LOT_UPDATED'", Integer.class, f.lot())).isGreaterThan(before);
+        assertThat(notifications.currentPayload(Map.of("lotId", f.lot()))).containsEntry("currentMachineName", "Replacement machine");
+        machines.transition(f.execution(), "resume", null, null, List.of(), f.actor());
+        machines.transition(f.execution(), "complete", null, null, List.of(), f.actor());
+        var payload = notifications.currentPayload(Map.of("lotId", f.lot()));
+        assertThat(payload.get("currentMachineId")).isNull();
+        assertThat(payload.get("currentMachineName")).isNull();
+        assertThat(json.valueToTree(payload).path("processExecutions").get(0).path("status").asText()).isEqualTo("COMPLETED");
+    }
+
+    @Test void givenConcurrentReplacementAndReceiptWhenBothRunThenReceiptReleasesTheCurrentAssignment() throws Exception {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID replacement = givenTrolley();
+        CountDownLatch start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var replace = pool.submit(() -> {
+                start.await();
+                try {
+                    trolleyMappings.assign(f.lot(), replacement, f.actor(), true);
+                } catch (BusinessRuleException expectedReceiptWon) {
+                    assertThat(expectedReceiptWon.code()).isIn("TROLLEY_REASSIGNMENT_NOT_ALLOWED", "TROLLEY_MAPPING_NOT_ALLOWED");
+                }
+                return true;
+            });
+            var receive = pool.submit(() -> {
+                start.await();
+                placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+                return true;
+            });
+            start.countDown();
+            assertThat(replace.get(15, TimeUnit.SECONDS)).isTrue();
+            assertThat(receive.get(15, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from lot_trolley_assignments where lot_id=? and released_at is null", Integer.class, f.lot())).isZero();
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?", String.class, f.trolley())).isEqualTo("AVAILABLE");
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?", String.class, replacement)).isEqualTo("AVAILABLE");
+        assertThat(jdbc.queryForObject("select status from station_visits where id=?", String.class, f.visit())).isEqualTo("RECEIVED");
+    }
+
+
+    @Test void givenStorageOnlyRoleWhenListingStationsThenPcAndPadGetChoicesWithoutOperationalAccess() throws Exception {
+        String admin = login("admin", "PC"), suffix = UUID.randomUUID().toString();
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        Reply role = call("POST", "/api/v1/access-roles", Map.of("name", "Storage BDD " + suffix,
+                "modules", List.of("storage"), "pcAccess", true, "padAccess", true), admin);
+        assertThat(role.status()).as(role.body().toString()).isEqualTo(200);
+        String code = role.body().path("code").asText(), username = "storage-bdd-" + suffix;
+        assertThat(call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
+                "initialPassword", "ChangeMe123!", "role", code), admin).status()).isEqualTo(200);
+        Reply initialLogin = call("POST", "/api/v1/auth/login",
+                Map.of("username", username, "password", "ChangeMe123!", "clientType", "PC"), null);
+        assertThat(call("GET", "/api/v1/stations", null, initialLogin.body().path("accessToken").asText()).status()).isEqualTo(403);
+        String pc = login(username, "PC"), pad = login(username, "PAD");
+        String stationCode = jdbc.queryForObject("select code from stations where id=?", String.class, f.station());
+        jdbc.update("update stations set active=false where id=?", f.station());
+        for (String token : List.of(pc, pad)) {
+            Reply choices = call("GET", "/api/v1/stations?search=" + stationCode + "&size=1", null, token);
+            assertThat(choices.status()).as(choices.body().toString()).isEqualTo(200);
+            assertThat(choices.body().path("totalElements").asInt()).isEqualTo(1);
+            assertThat(choices.body().path("items").get(0).path("active").asBoolean()).isFalse();
+            assertThat(call("GET", "/api/v1/stations/" + f.station(), null, token).status()).isEqualTo(403);
+            assertThat(call("PUT", "/api/v1/stations/" + f.station(), Map.of("code", stationCode, "name", "Forbidden", "stationType", "NORMAL"), token).status()).isEqualTo(403);
+            assertThat(call("GET", "/api/v1/stations/" + f.station() + "/incoming", null, token).status()).isEqualTo(403);
+            assertThat(call("POST", "/api/v1/process-executions/" + f.execution() + "/start", Map.of("processNfcUid", f.tag()), token).status()).isEqualTo(403);
+        }
+        assertThat(call("PUT", "/api/v1/access-roles/" + code, Map.of("modules", List.of()), admin).status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(403);
+        Reply removedPad = call("GET", "/api/v1/stations?search=" + stationCode, null, pad);
+        assertThat(removedPad.status()).isEqualTo(200);
+        assertThat(removedPad.body().path("totalElements").asInt()).isZero();
+    }
+
+    @Test void givenOwnedDispatchedLotWhenConfiguratorReplacesThroughBothEndpointsThenOwnershipAndResponseShapesArePreserved() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        String owner = "bdd-owner-" + UUID.randomUUID(), outsider = "bdd-outsider-" + UUID.randomUUID();
+        for (String username : List.of(owner, outsider)) {
+            assertThat(call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
+                    "initialPassword", "ChangeMe123!", "role", "STYLE_CONFIGURATOR"), admin).status()).isEqualTo(200);
+        }
+        jdbc.update("update styles set created_by=(select id from users where username=?) where id=?", owner, f.style());
+        String pc = login(owner, "PC"), pad = login(owner, "PAD"), other = login(outsider, "PAD");
+        UUID first = givenTrolley(), second = givenTrolley();
+        assertThat(call("POST", "/api/v1/lots/" + f.lot() + "/trolley-link", Map.of("trolleyId", first), other).status()).isEqualTo(403);
+        Reply linked = call("POST", "/api/v1/lots/" + f.lot() + "/trolley-link", Map.of("trolleyId", first), pad);
+        assertThat(linked.status()).as(linked.body().toString()).isEqualTo(200);
+        assertThat(linked.body().path("trolley_id").asText()).isEqualTo(first.toString());
+        Reply replaced = call("PUT", "/api/v1/lots/" + f.lot() + "/trolley", Map.of("trolleyId", second), pc);
+        assertThat(replaced.status()).as(replaced.body().toString()).isEqualTo(200);
+        assertThat(replaced.body().path("id").asText()).isEqualTo(f.lot().toString());
+        assertThat(replaced.body().path("trolley_id").asText()).isEqualTo(second.toString());
+        assertThat(call("DELETE", "/api/v1/lots/" + f.lot() + "/trolley", null, pad).status()).isEqualTo(409);
+        assertThat(call("GET", "/api/v1/lots?status=DISPATCHED&search=" + f.lot(), null, other).body().path("totalElements").asInt()).isZero();
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        assertThat(call("PUT", "/api/v1/lots/" + f.lot() + "/trolley", Map.of("trolleyId", first), pc).status()).isEqualTo(409);
+    }
+
+    @Test void givenRouteWithNextProcessWhenReadingProgressThenBothNamingConventionsExposeNullableMetadata() {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID station = UUID.randomUUID(), process = UUID.randomUUID(), route = UUID.randomUUID(), visit = UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?)", station, "BDD-N-" + station, "Next station");
+        jdbc.update("insert into processes(id,code,name,station_id,nfc_mode,quality) values (?,?,?,?,'DEVICES',true)", process, "BDD-NP-" + process, "Next quality", station);
+        jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no,status) values (?,?,?,2,'EXPECTED')", route, f.lot(), station);
+        jdbc.update("insert into station_visits(id,lot_id,station_id,lot_route_entry_id,status) values (?,?,?,?,'EXPECTED')", visit, f.lot(), station, route);
+        jdbc.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status,reason) values (?,?,?,1,'BLOCKED','Waiting')", UUID.randomUUID(), visit, process);
+        var camel = notifications.currentPayload(Map.of("lotId", f.lot()));
+        assertThat(camel).containsEntry("nextProcessNfcMode", "DEVICES").containsEntry("nextProcessQuality", true).containsEntry("nextProcessReason", "Waiting");
+        assertThat(camel).containsEntry("currentProcessNfcMode", "PROCESS").containsEntry("currentProcessQuality", false).containsEntry("currentProcessReason", null);
+        var snake = jdbc.queryForMap("select " + LotProgressSql.columns(false) + " from lots l " + LotProgressSql.JOIN + " where l.id=?", f.lot());
+        assertThat(snake).containsEntry("next_process_nfc_mode", "DEVICES").containsEntry("next_process_quality", true).containsEntry("next_process_reason", "Waiting");
+        jdbc.update("update process_executions set status='COMPLETED' where station_visit_id in (?,?)", f.visit(), visit);
+        var finished = notifications.currentPayload(Map.of("lotId", f.lot()));
+        assertThat(finished).containsEntry("currentProcessNfcMode", null).containsEntry("currentProcessQuality", null).containsEntry("nextProcessReason", null);
+    }
+
     @Test void reportExportsRequireDatesAndExecuteEveryIndividualReportQuery()throws Exception{
         String token=login("admin","PC");
         var catalog=call("GET","/api/v1/reports/catalog",null,token).body();
@@ -103,6 +1074,16 @@ class PostgresWorkflowIntegrationTest {
         jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?)",process,"EXPORT-P-"+suffix,"Export process",station);
         UUID exportStyle=production.createConfiguredStyle("EXPORT-"+suffix,null,actor,List.of(process));production.release(exportStyle);
         UUID exportLot=production.createLots(exportStyle,1,5,actor).getFirst();
+        UUID exportVisit=jdbc.queryForObject("select id from station_visits where lot_id=?",UUID.class,exportLot);
+        UUID exportExecution=jdbc.queryForObject("select id from process_executions where station_visit_id=?",UUID.class,exportVisit);
+        String exportTag="EXPORT-TAG-"+process;
+        nfc.registerAndAssign(exportTag,"PROCESS",process,actor,"Cancellation report scenario");
+        operations.linkTrolley(exportLot,givenTrolley(),actor);
+        operations.dispatch(exportLot,actor);
+        placements.receiveAndPlace(exportVisit,actor,new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,exportExecution,null));
+        machines.transition(exportExecution,"start",null,exportTag,List.of(),actor);
+        production.cancelLot(exportLot,"Cancel report sample",actor);
+        jdbc.update("update process_executions set started_at=cancelled_at-interval '1 hour' where id=?",exportExecution);
         for(String key:List.of("style-lot-production","station-processing-time","delay-bottleneck",
             "lot-movement-traceability","storage-waiting-time","trolley-utilization","operator-activity")){
             Map<String,Object> request=new LinkedHashMap<>(Map.of("format","csv","from",today,"to",today));
@@ -115,6 +1096,14 @@ class PostgresWorkflowIntegrationTest {
             assertThat(report.headers().firstValue("Content-Disposition")).hasValueSatisfying(value->
                 assertThat(value).contains("nw-track_"+key+"_"+today+"_to_"+today+".csv"));
             assertThat(report.body()).as(key).isNotEmpty();
+            if(key.equals("station-processing-time")) {
+                String csv=new String(report.body(),java.nio.charset.StandardCharsets.UTF_8);
+                String lotNumber=jdbc.queryForObject("select lot_number from lots where id=?",String.class,exportLot);
+                String row=csv.lines().filter(line -> line.contains(lotNumber)).findFirst().orElseThrow();
+                assertThat(row).contains("\"CANCELLED\"");
+                String duration=row.split("\",\"",-1)[10].replace("\"","");
+                assertThat(new java.math.BigDecimal(duration)).isEqualByComparingTo("60");
+            }
         }
         BinaryReply daily=download("/api/v1/reports/"+reportIds.get("daily-production-summary")+"/export",Map.of("format","xlsx","from",today,"to",today),token);
         assertThat(daily.status()).isEqualTo(200);
@@ -1210,16 +2199,17 @@ class PostgresWorkflowIntegrationTest {
             var page=call("GET","/api/v1/notifications?search="+lot,null,token);
             assertThat(page.status()).as(page.body().toString()).isEqualTo(200);
             var payload=page.body().get("items").get(0).get("payload");
-            assertThat(payload.get("destinationStationId").asText()).isEqualTo(qcStation.toString());
-            assertThat(payload.get("destinationStation").asText()).isEqualTo("QC");
-            assertThat(payload.get("currentProcessId").asText()).isEqualTo(p2.toString());
-            assertThat(payload.get("currentStepSequence").asInt()).isEqualTo(2);
+            assertThat(payload.get("destinationStationId").asText()).isEqualTo(station.toString());
+            assertThat(payload.path("processExecutions").size()).isZero();
+            assertThat(payload.has("nextProcessId")).isFalse();
         }
-        var message=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
-        new com.yesbee.nwtrack.notification.NotificationService(jdbc,json,message).lotUpdated(lot);
+        clearInvocations(messaging);
+        notifications.lotUpdated(lot);
+        deliverForLot(lot);
+        org.mockito.Mockito.verify(messaging,org.mockito.Mockito.never()).convertAndSend(eq("/topic/stations/"+station),org.mockito.ArgumentMatchers.any(Object.class));
         var sent=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(message,org.mockito.Mockito.times(2)).convertAndSendToUser(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq("/queue/events"),sent.capture());
-        for(Object body:sent.getAllValues()){java.util.Map<?,?> payload=(java.util.Map<?,?>)body;assertThat(payload.get("destinationStationId")).isEqualTo(qcStation.toString());assertThat(payload.get("destinationStation")).isEqualTo("QC");}
+        verify(messaging).convertAndSend(eq("/topic/stations/"+qcStation),sent.capture());
+        assertThat(json.valueToTree(sent.getValue()).path("destinationStationId").asText()).isEqualTo(qcStation.toString());
         UUID qcVisit=jdbc.queryForObject("select sv.id from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and lr.sequence_no=2",UUID.class,lot);
         UUID qcExecution=jdbc.queryForObject("select id from process_executions where station_visit_id=?",UUID.class,qcVisit);
         nfc.registerAndAssign("PROC-P2-IT","PROCESS",p2,actor,"integration test");
