@@ -3,7 +3,7 @@
 Updated **29 November 2026** against the current API implementation. This file is the
 frontend team's starting integration contract. It covers desktop and PAD behavior,
 the manual Postman collection, and the cancellation/handoff changes in the consolidated
-V17 release. Existing API paths are retained. Backend deployment and frontend event
+V17 workflow release and V18 migration compatibility fix. Existing API paths are retained. Backend deployment and frontend event
 handling are both required before the new behavior is visible to application users.
 
 ## Current release: implement these integrations
@@ -374,14 +374,24 @@ Before frontend sign-off, demonstrate all of these with scoped users:
 
 ### Database release prerequisite
 
-The previously drafted V17-V19 scripts are now one unapplied migration:
+Workflow changes remain consolidated in the unchanged
 `src/main/resources/db/migration/V17__cancellation_and_reliable_notifications.sql`.
-V1-V16 are unchanged. Flyway runs V17 automatically at API startup on an existing V16
-database, or after V1-V16 on a clean database. Frontend applications never run SQL.
-The migration creates cancellation status/timestamps, durable delivery/retry fields,
-deduplication indexes and nullable history references with ON DELETE SET NULL. It
-repairs old cancelled work reservations, but does not send retrospective cancellation
-notices for previously cancelled lots. There are no separate V18/V19 scripts to run.
+It creates cancellation status/timestamps, durable delivery/retry fields, deduplication
+indexes and nullable history references with ON DELETE SET NULL. It repairs old
+cancelled work reservations, but sends no retrospective cancellation notices.
+
+For deployment compatibility, original V12 reports and V13 demo-access migrations
+retain their deployed versions and checksums. The PAD/tag grants that previously
+reused those versions now live in one new forward migration,
+`V18__style_configurator_pad_and_tag_access.sql`. Duplicate reports/demo V15/V16 files
+are removed. The current sequence is V1-V14, V17, V18; gaps at 15/16 are intentional.
+Flyway validates existing history and applies pending migrations at API startup.
+Frontend applications never run SQL. The API contract above is unchanged by this fix.
+
+Deployment owners must check the database's existing migration lineage using the
+[migration compatibility guide](../MIGRATION_COMPATIBILITY.md). The original reports/
+demo lineage upgrades without checksum repair; databases that successfully applied
+the reused versions need separate history review before deployment.
 
 ## Postman setup
 

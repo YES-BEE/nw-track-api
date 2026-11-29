@@ -1,5 +1,8 @@
 # NW Track API
 
+For the V12/V13 startup checksum failure and corrected migration layout, see
+[migration compatibility](docs/MIGRATION_COMPATIBILITY.md) before deploying the updated image.
+
 Frontend implementers: start with the [NW Track frontend handoff](docs/postman/README.md)
 for the updated API contracts, payloads, permissions, polling/reconnect rules and acceptance checks.
 

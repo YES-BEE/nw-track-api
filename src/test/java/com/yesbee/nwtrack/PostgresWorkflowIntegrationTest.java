@@ -363,10 +363,54 @@ class PostgresWorkflowIntegrationTest {
         assertThat(body.path("reason").asText()).isEqualTo("First revision");
     }
 
-    @Test void givenVersion16DatabaseWhenMigratingThenLegacyHistorySurvivesAndNewDeliveryReferencesAreOptional() throws Exception {
+    @Test void givenDeployedReportsAndDemoMigrationHistoryWhenUpgradingThenChecksumsAndDataArePreserved() throws Exception {
+        Path historical=Files.createTempDirectory("nwtrack-deployed-migrations-");
+        try {
+            try(var migrations=Files.list(Path.of("src/main/resources/db/migration"))) {
+                for(Path file:migrations.filter(path->path.getFileName().toString().matches("V([1-9]|10|11|14|17)__.*\\.sql")).toList()) {
+                    Files.copy(file,historical.resolve(file.getFileName()));
+                }
+            }
+            for(String file:List.of("V12__reports_and_analysis.sql","V13__demo_role_access.sql")) {
+                try(var original=getClass().getResourceAsStream("/db/deployed-v13/"+file)) {
+                    Files.copy(java.util.Objects.requireNonNull(original),historical.resolve(file));
+                }
+            }
+            for(String deployed:List.of("12","13","14","17")) {
+                String schema="deployed_upgrade_"+UUID.randomUUID().toString().replace("-","");
+                var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+                Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema)
+                        .locations("filesystem:"+historical.toAbsolutePath()).target(deployed).load().migrate();
+                var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+                String historySql="select version,description,script,checksum from flyway_schema_history where version::integer<=? order by installed_rank";
+                var before=old.queryForList(historySql,Integer.valueOf(deployed));
+                UUID category=old.queryForObject("select id from report_categories where report_key='style-lot-production'",UUID.class);
+                old.update("update report_categories set display_name='Existing factory report' where id=?",category);
+
+                var latest=Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load();
+                latest.migrate();
+                latest.validate();
+                assertThat(old.queryForList(historySql,Integer.valueOf(deployed))).as("Deployed V%s checksums",deployed).isEqualTo(before);
+                assertThat(old.queryForObject("select display_name from report_categories where id=?",String.class,category)).isEqualTo("Existing factory report");
+                assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
+                assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
+                assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("18");
+                assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
+                assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
+                assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");
+                assertThat(latest.migrate().migrationsExecuted).isZero();
+            }
+        } finally {
+            try(var files=Files.list(historical)) { for(Path file:files.toList()) Files.delete(file); }
+            Files.delete(historical);
+        }
+    }
+
+    @Test void givenVersion14DatabaseWhenMigratingThenLegacyHistorySurvivesAndNewDeliveryReferencesAreOptional() throws Exception {
         String schema="notice_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
-        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("16").load().migrate();
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
         var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
         UUID user=UUID.randomUUID(),station=UUID.randomUUID(),process=UUID.randomUUID(),style=UUID.randomUUID(),lot=UUID.randomUUID();
         UUID route=UUID.randomUUID(),visit=UUID.randomUUID(),execution=UUID.randomUUID(),event=UUID.randomUUID(),revision=UUID.randomUUID(),delivery=UUID.randomUUID();
@@ -383,7 +427,7 @@ class PostgresWorkflowIntegrationTest {
         old.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'STYLE_ROUTE_CHANGED',jsonb_build_object('reason','Original reason','styleRevisionId',?::uuid))",legacyNotice,user,revision);
         String legacyPayload=old.queryForObject("select payload::text from notifications where id=?",String.class,legacyNotice);
         Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
-        assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("17");
+        assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("18");
         assertThat(old.queryForObject("select payload::text from notifications where id=? and source_event_id is null",String.class,legacyNotice)).isEqualTo(legacyPayload);
         old.update("insert into notification_deliveries(id,source_event_id,delivery_key,station_id,lot_id,visit_id,execution_id,event_type,payload,delivered_at) values (?,?,'station:upgrade',?,?,?,?,'STYLE_ROUTE_CHANGED',?::jsonb,now())",delivery,event,station,lot,visit,execution,legacyPayload);
         old.update("delete from station_visits where id=?",visit);
@@ -560,7 +604,7 @@ class PostgresWorkflowIntegrationTest {
     @Test void givenLegacyCancelledLotWhenMigratingThenStrandedMachineUsageIsRepaired() {
         String schema="cancel_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
-        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("16").load().migrate();
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
         var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
         UUID station=UUID.randomUUID(),process=UUID.randomUUID(),style=UUID.randomUUID(),lot=UUID.randomUUID();
         UUID route=UUID.randomUUID(),visit=UUID.randomUUID(),execution=UUID.randomUUID(),machine=UUID.randomUUID();
@@ -2127,17 +2171,24 @@ class PostgresWorkflowIntegrationTest {
         assertThat(legacy.queryForObject("select r.code from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?",String.class,multi)).isEqualTo("ADMIN_IT");
     }
 
-    @Test void preservesStationConfiguratorMigrationHistoryWhenAddingReports(){
+    @Test void preservesDeployedReportHistoryWhenApplyingForwardPadAndTagGrants(){
         String schema="station_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var source=new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
         org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
         var upgraded=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
-        assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(240268509);
-        assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(2028265281);
+        assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
+        assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
+        upgraded.update("update roles set pad_access=false where code='STYLE_CONFIGURATOR'");
+        upgraded.update("delete from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR') and module_key in ('tags','trolleys')");
+        upgraded.update("insert into app_modules(key,name) values ('factory_custom','Factory custom module')");
+        upgraded.update("insert into role_modules(role_id,module_key) select id,'factory_custom' from roles where code='STYLE_CONFIGURATOR'");
         org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
         assertThat(upgraded.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
         assertThat(upgraded.queryForObject("select count(*) from role_modules rm join roles r on r.id=rm.role_id where r.code='STYLE_CONFIGURATOR' and rm.module_key in ('tags','trolleys')",Integer.class)).isEqualTo(2);
-        assertThat(upgraded.queryForObject("select count(*) from flyway_schema_history where version in ('15','16') and success",Integer.class)).isEqualTo(2);
+        assertThat(upgraded.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
+        assertThat(upgraded.queryForObject("select count(*) from role_modules rm join roles r on r.id=rm.role_id where r.code='STYLE_CONFIGURATOR' and rm.module_key='factory_custom'",Integer.class)).isEqualTo(1);
+        assertThat(upgraded.queryForObject("select count(*) from flyway_schema_history where version in ('15','16') and success",Integer.class)).isZero();
+        assertThat(upgraded.queryForObject("select count(*) from flyway_schema_history where version='18' and success",Integer.class)).isEqualTo(1);
     }
 
     @Test void migrationsBootstrapAdminAndCreateFrozenLotRoute()throws Exception{
