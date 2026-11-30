@@ -22,6 +22,12 @@ Custom roles are scoped to assigned active processes/stations. A scoped configur
 
 ## Frontend navigation source
 
+Roles with the `storage` module can list GET `/api/v1/stations` on PC and PAD even
+without process assignments. This collection retains pagination/search and includes
+inactive stations with `active=false`; use active choices for new associations.
+Station details, writes, operations and storage write validation retain their
+existing access checks. Removing the module removes this collection-read exception.
+
 Login, refresh and `GET /api/v1/auth/me` now return `modules`:
 
 ```json
