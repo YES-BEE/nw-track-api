@@ -183,7 +183,7 @@ public class ReportService {
                    else coalesce(round(100.0*pr.completed_processes/nullif(pr.total_processes,0),2),0) end progress_percent,
               current_station.code current_station,started.start_time,
               case when started.start_time is null then null
-                   else round(extract(epoch from (coalesce(l.completed_at,l.cancelled_at,params.snapshot_at)-started.start_time))/60.0,2) end total_duration_minutes
+                   else round(extract(epoch from (coalesce(l.completed_at,params.snapshot_at)-started.start_time))/60.0,2) end total_duration_minutes
              from lots l join styles s on s.id=l.style_id cross join params
              left join lateral (
               select count(*) total_processes,count(*) filter(where pe.status in ('COMPLETED','SKIPPED')) completed_processes
@@ -253,7 +253,7 @@ public class ReportService {
             report_rows as (
              select st.id station_id,st.code station_code,st.name station_name,p.id process_id,
               p.code process_code,p.name process_name,s.style_number,l.lot_number,pe.status,
-              u.display_name operator_name,pe.started_at start_time,coalesce(pe.completed_at,pe.cancelled_at) end_time,
+              u.display_name operator_name,pe.started_at start_time,pe.completed_at end_time,
               case when pe.started_at is null then null
                    else round(extract(epoch from (%s-pe.started_at))/60.0,2) end duration_minutes
              from process_executions pe join station_visits sv on sv.id=pe.station_visit_id
@@ -262,7 +262,7 @@ public class ReportService {
              left join users u on u.id=pe.operator_id %s
             )
             """.formatted(useSnapshot?"with params as (select ?::timestamptz snapshot_at),":"with",
-                useSnapshot?"coalesce(pe.completed_at,pe.cancelled_at,params.snapshot_at)":"coalesce(pe.completed_at,pe.cancelled_at)",
+                useSnapshot?"coalesce(pe.completed_at,params.snapshot_at)":"pe.completed_at",
                 (useSnapshot?"cross join params ":"")+"where "+filter);
     }
 
@@ -503,7 +503,7 @@ public class ReportService {
               select 1 from process_executions pe join station_visits sv on sv.id=pe.station_visit_id
               join processes p on p.id=pe.process_id join stations st on st.id=sv.station_id
               where sv.lot_id=l.id and pe.started_at<d.day_end and p.target_duration_seconds is not null
-               and %s and %s and extract(epoch from (least(coalesce(pe.completed_at,pe.cancelled_at,d.day_end),d.day_end)-pe.started_at))>p.target_duration_seconds
+               and %s and %s and extract(epoch from (least(coalesce(pe.completed_at,d.day_end),d.day_end)-pe.started_at))>p.target_duration_seconds
              )) delayed_lots,
              round(avg(extract(epoch from (l.completed_at-l.started_at))/60.0)
                filter(where l.completed_at>=d.day_start and l.completed_at<d.day_end and l.started_at is not null),2)

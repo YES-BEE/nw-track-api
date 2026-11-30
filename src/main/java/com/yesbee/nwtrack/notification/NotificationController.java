@@ -1,37 +1,21 @@
 package com.yesbee.nwtrack.notification;
 
-import com.yesbee.nwtrack.shared.ActorResolver;
 import com.yesbee.nwtrack.shared.ApiPage;
+import com.yesbee.nwtrack.shared.Pages;
+
+import com.yesbee.nwtrack.shared.ActorResolver;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.enums.ParameterIn;
-import io.swagger.v3.oas.annotations.media.Schema;
-import org.springframework.util.MultiValueMap;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
-@RestController
-@RequestMapping("/api/v1/notifications")
-@Tag(name = "Notifications")
+@RestController @RequestMapping("/api/v1/notifications") @Tag(name="Notifications")
 public class NotificationController {
-    private final NotificationService notifications;
-    private final ActorResolver actors;
-
-    public NotificationController(NotificationService notifications, ActorResolver actors) {
-        this.notifications = notifications;
-        this.actors = actors;
-    }
-
-    @GetMapping
-    @Parameter(name = "status", in = ParameterIn.QUERY, description = "Optional exact lot statuses, repeated or comma-separated. Case-sensitive; blank and invalid values return 400.", schema = @Schema(type = "string", example = "READY,DISPATCHED"))
-    public ApiPage<Map<String, Object>> mine(@AuthenticationPrincipal Jwt jwt,
-            @Parameter(hidden = true) @RequestParam MultiValueMap<String, String> parameters) {
-        return notifications.mine(actors.id(jwt), parameters.get("status"));
-    }
+    private final JdbcTemplate jdbc;private final ActorResolver actors;private final com.fasterxml.jackson.databind.ObjectMapper json;
+    public NotificationController(JdbcTemplate jdbc,ActorResolver actors,com.fasterxml.jackson.databind.ObjectMapper json){this.jdbc=jdbc;this.actors=actors;this.json=json;}
+    @GetMapping public ApiPage<Map<String,Object>> mine(@AuthenticationPrincipal Jwt jwt){return Pages.query(jdbc,"select n.id,n.event_type,"+NotificationService.LIVE_PAYLOAD+" payload,n.created_at,n.delivered_at from notifications n "+NotificationService.LIVE_JOIN+NotificationService.LIVE_COLUMNS+" where n.recipient_user_id=? order by n.created_at desc,n.id",actors.id(jwt)).map(row->{try{row.put("payload",json.readValue(row.get("payload").toString(),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}));return row;}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}});}
 }

@@ -8,35 +8,18 @@ import jakarta.validation.constraints.NotNull;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.UUID;
 
 @Service
 public class PlacementService {
-    private final JdbcTemplate jdbc;
-    private final StationAccessService access;
-    private final TrolleyAssignmentService assignments;
-
-    public PlacementService(JdbcTemplate jdbc, StationAccessService access, TrolleyAssignmentService assignments) {
-        this.jdbc = jdbc;
-        this.access = access;
-        this.assignments = assignments;
-    }
+    private final JdbcTemplate jdbc;private final StationAccessService access;
+    public PlacementService(JdbcTemplate jdbc,StationAccessService access) { this.jdbc=jdbc;this.access=access; }
 
     @Transactional
     public PlacementResult receiveAndPlace(UUID visitId, UUID operatorId, PlacementCommand command) {
-        UUID lotId = jdbc.queryForObject("select lot_id from station_visits where id=?", UUID.class, visitId);
-        jdbc.queryForObject("select id from lots where id=? for update", UUID.class, lotId);
-        List<VisitRow> visits = jdbc.query("""
-                select sv.lot_id,sv.station_id from station_visits sv
-                join lot_trolley_assignments lta on lta.lot_id=sv.lot_id and lta.released_at is null
-                where sv.id=? and sv.status='DISPATCHED' and sv.received_at is null
-                for update of sv,lta
-                """, (rs, rowNum) -> new VisitRow((UUID) rs.getObject("lot_id"), (UUID) rs.getObject("station_id")), visitId);
-        if (visits.isEmpty()) {
-            throw new BusinessRuleException("NO_ACTIVE_LOT", "No active trolley assignment exists for this Station Visit");
-        }
-        VisitRow visit = visits.getFirst();
+        VisitRow visit = jdbc.queryForObject("select sv.id,sv.lot_id,sv.station_id,lta.id assignment_id,lta.trolley_id from station_visits sv join lot_trolley_assignments lta on lta.lot_id=sv.lot_id and lta.released_at is null where sv.id=? and sv.status='DISPATCHED' for update",
+                (rs,n)->new VisitRow((UUID)rs.getObject("id"),(UUID)rs.getObject("lot_id"),(UUID)rs.getObject("station_id"),(UUID)rs.getObject("assignment_id"),(UUID)rs.getObject("trolley_id")), visitId);
+        if (visit == null) throw new BusinessRuleException("NO_ACTIVE_LOT", "No active trolley assignment exists for this Station Visit");
         access.assertCanOperate(operatorId,visit.stationId());
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         if (command.destinationType() == DestinationType.STORAGE) {
@@ -54,7 +37,8 @@ public class PlacementService {
             access.assertCanExecute(operatorId,command.processExecutionId());
             jdbc.update("update lots set status='AT_STATION',current_location_type='PROCESS_AREA',current_location_id=?,version=version+1 where id=?", visit.stationId(), visit.lotId());
         }
-        assignments.releaseActive(visit.lotId(), operatorId);
+        jdbc.update("update lot_trolley_assignments set released_at=?,released_by=? where id=?", now, operatorId, visit.assignmentId());
+        jdbc.update("update trolleys set status='AVAILABLE',version=version+1 where id=?",visit.trolleyId());
         jdbc.update("update station_visits set status='RECEIVED',received_at=?,received_by=?,version=version+1 where id=?", now, operatorId, visitId);
         jdbc.update("update lot_route_entries set status='RECEIVED' where id=(select lot_route_entry_id from station_visits where id=?)",visitId);
         return new PlacementResult(visit.lotId(), command.destinationType(), now);
@@ -62,5 +46,5 @@ public class PlacementService {
     public enum DestinationType { PROCESS_AREA, STORAGE }
     public record PlacementCommand(@NotNull DestinationType destinationType, UUID processExecutionId, UUID storageLocationId) {}
     public record PlacementResult(UUID lotId, DestinationType destinationType, OffsetDateTime placedAt) {}
-    private record VisitRow(UUID lotId, UUID stationId) {}
+    private record VisitRow(UUID id, UUID lotId, UUID stationId, UUID assignmentId,UUID trolleyId) {}
 }

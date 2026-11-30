@@ -21,7 +21,6 @@ import java.util.Map;
 import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.yesbee.nwtrack.auth.AccessPolicy;
-import com.yesbee.nwtrack.auth.ModuleAccessService;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.ArrayList;
@@ -32,15 +31,11 @@ import org.springframework.transaction.annotation.Transactional;
 @RestController @Tag(name="Factory master data")
 @PreAuthorize("isAuthenticated()")
 public class MasterDataController {
-    private final JdbcTemplate jdbc;private final NfcAssetService nfc;private final ActorResolver actors;private final ConfigurationService configurations;private final AccessPolicy access;private final ModuleAccessService modules;
-    public MasterDataController(JdbcTemplate jdbc,NfcAssetService nfc,ActorResolver actors,ConfigurationService configurations,AccessPolicy access,ModuleAccessService modules){this.jdbc=jdbc;this.nfc=nfc;this.actors=actors;this.configurations=configurations;this.access=access;this.modules=modules;}
+    private final JdbcTemplate jdbc;private final NfcAssetService nfc;private final ActorResolver actors;private final ConfigurationService configurations;private final AccessPolicy access;
+    public MasterDataController(JdbcTemplate jdbc,NfcAssetService nfc,ActorResolver actors,ConfigurationService configurations,AccessPolicy access){this.jdbc=jdbc;this.nfc=nfc;this.actors=actors;this.configurations=configurations;this.access=access;}
 
     @PostMapping("/api/v1/stations") public Map<String,Object> createStation(@Valid @RequestBody StationCommand r,@AuthenticationPrincipal Jwt jwt){UUID id=UUID.randomUUID();jdbc.update("insert into stations(id,code,name,station_type,active,is_station_zero,is_qc) values (?,?,?,?,true,?,?)",id,r.code().trim(),r.name().trim(),r.stationType(),r.stationZero(),r.qc());if(r.nfcUid()!=null&&!r.nfcUid().isBlank())nfc.registerAndAssign(r.nfcUid(),"STATION",id,actors.id(jwt),"Station onboarding");return station(id);}
-    @GetMapping("/api/v1/stations") @PreAuthorize("isAuthenticated()")
-    public ApiPage<Map<String,Object>> stations() {
-        String scope = modules.storageStationChoices() ? "true" : access.stationPredicate("id");
-        return Pages.query(jdbc, "select id,code,name,station_type,active,is_station_zero,is_qc,version from stations where " + scope + " order by code");
-    }
+    @GetMapping("/api/v1/stations") @PreAuthorize("isAuthenticated()") public ApiPage<Map<String,Object>> stations(){return Pages.query(jdbc,"select id,code,name,station_type,active,is_station_zero,is_qc,version from stations where "+access.stationPredicate("id")+" order by code");}
     @GetMapping("/api/v1/stations/{id}") @PreAuthorize("isAuthenticated()") public Map<String,Object> station(@PathVariable UUID id){return one("select id,code,name,station_type,active,is_station_zero,is_qc,version from stations where id=?",id);}
     @PutMapping("/api/v1/stations/{id}") public Map<String,Object> updateStation(@PathVariable UUID id,@Valid @RequestBody StationCommand r){if(!jdbc.queryForObject("select code from stations where id=?",String.class,id).equals(r.code()))throw new IllegalArgumentException("Station reference cannot change");jdbc.update("update stations set code=?,name=?,station_type=?,is_station_zero=?,is_qc=?,version=version+1 where id=?",r.code().trim(),r.name().trim(),r.stationType(),r.stationZero(),r.qc(),id);return station(id);}
     @PatchMapping("/api/v1/stations/{id}/status") public Map<String,Object> stationStatus(@PathVariable UUID id,@RequestBody StatusCommand r){jdbc.update("update stations set active=?,version=version+1 where id=?",r.active(),id);return station(id);}

@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "162 normal requests in 23 folders. Collections return {items,page,size,totalElements}; use search/page/size. New users must change the initial password within seven days. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "157 normal requests in 22 folders. Collections return {items,page,size,totalElements}; use search/page/size. New users must change the initial password within seven days. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,28 +15,6 @@
                             ]
              },
     "item":  [
-                 {
-                     "name": "23 Notification delivery recovery",
-                     "item": [
-                         {
-                             "name": "List failed outbox events (NW or IT Admin)",
-                             "request": {
-                                 "method": "GET", "header": [],
-                                 "url": {"raw": "{{baseUrl}}/api/v1/notification-delivery/OUTBOX/failures?page=0&size=20", "host": ["{{baseUrl}}"], "path": ["api","v1","notification-delivery","OUTBOX","failures"], "query": [{"key":"page","value":"0"},{"key":"size","value":"20"}]},
-                                 "description": "Use DELIVERY instead of OUTBOX for failed WebSocket attempts. Administrative roles only."
-                             }
-                         },
-                         {
-                             "name": "Retry failed notification item (NW or IT Admin)",
-                             "request": {
-                                 "method": "POST", "header": [{"key":"Content-Type","value":"application/json"}],
-                                 "url": {"raw": "{{baseUrl}}/api/v1/notification-delivery/OUTBOX/{{failedNotificationId}}/retry", "host": ["{{baseUrl}}"], "path": ["api","v1","notification-delivery","OUTBOX","{{failedNotificationId}}","retry"]},
-                                 "body": {"mode":"raw","raw":"{\"reason\":\"Configuration repaired; retry delivery\"}","options":{"raw":{"language":"json"}}},
-                                 "description": "Copy id from the failures list. Use DELIVERY for transport failures. Requeue is audited; obsolete alerts are still discarded."
-                             }
-                         }
-                     ]
-                 },
                  {
                      "name":"21 Factory dashboard displays",
                      "item":[
@@ -80,38 +58,13 @@
                              }
                          },
                          {
-                             "name": "Assign a trolley to a lot",
-                             "request": {
-                                 "method": "PUT",
-                                 "header": [
-                                     {
-                                         "key": "Content-Type",
-                                         "value": "application/json"
-                                     }
-                                 ],
-                                 "url": {
-                                     "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley",
-                                     "host": [
-                                         "{{baseUrl}}"
-                                     ],
-                                     "path": [
-                                         "api",
-                                         "v1",
-                                         "lots",
-                                         "{{lotId}}",
-                                         "trolley"
-                                     ]
-                                 },
-                                 "body": {
-                                     "mode": "raw",
-                                     "raw": "{\n  \"trolleyId\": \"{{trolleyId}}\"\n}",
-                                     "options": {
-                                         "raw": {
-                                             "language": "json"
-                                         }
-                                     }
-                                 },
-                                 "description": "PC Lot Management; Style Configurator can map only its own styles' lots. Lot must be ready or waiting at a station. Style Configurator may also replace an owned initial DISPATCHED handoff before any acceptance. Replacement is atomic and does not redispatch; same-trolley retry is a no-op. HTTP 409 reports state conflicts. See ../TROLLEY_REASSIGNMENT.md."
+                             "name":"Assign a trolley to a lot",
+                             "request":{
+                                 "method":"PUT",
+                                 "header":[{"key":"Content-Type","value":"application/json"}],
+                                 "url":{"raw":"{{baseUrl}}/api/v1/lots/{{lotId}}/trolley","host":["{{baseUrl}}"],"path":["api","v1","lots","{{lotId}}","trolley"]},
+                                 "body":{"mode":"raw","raw":"{\n  \"trolleyId\": \"{{trolleyId}}\"\n}","options":{"raw":{"language":"json"}}},
+                                 "description":"PC Lot Management; Style Configurator can map only its own styles' lots. Lot must be ready or waiting at a station."
                              }
                          },
                          {
@@ -127,44 +80,14 @@
                              "name": "Search all lots with pagination",
                              "request": {
                                  "method": "GET",
-                                 "header": [
-                                     {
-                                         "key": "Accept",
-                                         "value": "application/json"
-                                     }
-                                 ],
+                                 "header": [{"key":"Accept","value":"application/json"}],
                                  "url": {
-                                     "raw": "{{baseUrl}}/api/v1/lots?page=0&size=20&search=LOT",
-                                     "host": [
-                                         "{{baseUrl}}"
-                                     ],
-                                     "path": [
-                                         "api",
-                                         "v1",
-                                         "lots"
-                                     ],
-                                     "query": [
-                                         {
-                                             "key": "page",
-                                             "value": "0"
-                                         },
-                                         {
-                                             "key": "size",
-                                             "value": "20"
-                                         },
-                                         {
-                                             "key": "search",
-                                             "value": "LOT"
-                                         },
-                                         {
-                                             "key": "status",
-                                             "value": "READY,DISPATCHED",
-                                             "disabled": true,
-                                             "description": "Optional exact status. Repeat or comma-separate uppercase values; blank/invalid values return 400."
-                                         }
-                                     ]
+                                     "raw":"{{baseUrl}}/api/v1/lots?page=0&size=20&search=LOT",
+                                     "host":["{{baseUrl}}"],
+                                     "path":["api","v1","lots"],
+                                     "query":[{"key":"page","value":"0"},{"key":"size","value":"20"},{"key":"search","value":"LOT"}]
                                  },
-                                 "description": "Requires the lots module on PC. Returns items, page, size and totalElements. Optional status combines with search and authorization before pagination. Notifications use current lot status. See ../LOT_STATUS_FILTERS.md."
+                                 "description":"Requires the lots module on PC. Returns items, page, size and totalElements."
                              }
                          },
                          {
@@ -1386,28 +1309,28 @@
                                                   }
                                   },
                                   {
-                                      "name": "GET /api/v1/stations",
-                                      "request": {
-                                          "method": "GET",
-                                          "header": [
-                                              {
-                                                  "key": "Accept",
-                                                  "value": "application/json"
-                                              }
-                                          ],
-                                          "url": {
-                                              "raw": "{{baseUrl}}/api/v1/stations",
-                                              "host": [
-                                                  "{{baseUrl}}"
-                                              ],
-                                              "path": [
-                                                  "api",
-                                                  "v1",
-                                                  "stations"
-                                              ]
-                                          },
-                                          "description": "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history. The storage module grants this collection on PC/PAD without process assignments. Use active stations for new associations. Station details, edits and operations retain their checks."
-                                      }
+                                      "name":  "GET /api/v1/stations",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Accept",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "url":  {
+                                                                  "raw":  "{{baseUrl}}/api/v1/stations",
+                                                                  "host":  [
+                                                                               "{{baseUrl}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "api",
+                                                                               "v1",
+                                                                               "stations"
+                                                                           ]
+                                                              },
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
+                                                  }
                                   },
                                   {
                                       "name":  "GET /api/v1/stations/{id}",
@@ -2964,38 +2887,30 @@
                                                   }
                                   },
                                   {
-                                      "name": "GET /api/v1/styles/{id}/lots",
-                                      "request": {
-                                          "method": "GET",
-                                          "header": [
-                                              {
-                                                  "key": "Accept",
-                                                  "value": "application/json"
-                                              }
-                                          ],
-                                          "url": {
-                                              "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
-                                              "host": [
-                                                  "{{baseUrl}}"
-                                              ],
-                                              "path": [
-                                                  "api",
-                                                  "v1",
-                                                  "styles",
-                                                  "{{styleId}}",
-                                                  "lots"
-                                              ],
-                                              "query": [
-                                                  {
-                                                      "key": "status",
-                                                      "value": "READY,DISPATCHED",
-                                                      "disabled": true,
-                                                      "description": "Optional exact status. Repeat or comma-separate uppercase values; blank/invalid values return 400."
+                                      "name":  "GET /api/v1/styles/{id}/lots",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Accept",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "url":  {
+                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
+                                                                  "host":  [
+                                                                               "{{baseUrl}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "api",
+                                                                               "v1",
+                                                                               "styles",
+                                                                               "{{styleId}}",
+                                                                               "lots"
+                                                                           ]
+                                                              },
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
                                                   }
-                                              ]
-                                          },
-                                          "description": "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history. Optional status combines with search and authorization before pagination. Notifications use current lot status. See ../LOT_STATUS_FILTERS.md."
-                                      }
                                   },
                                   {
                                       "name":  "GET /api/v1/lots/{id}",
@@ -3075,7 +2990,7 @@
                                                                                "cancel"
                                                                            ]
                                                               },
-                                                      "description":  "Requires a non-blank reason of at most 500 characters and existing lot/module/ownership access. HTTP 200 returns the updated lot row with status CANCELLED. Releases machine, trolley and storage reservations while retaining physical NFC assignments and completed history. Queues one durable minimal LOT_CANCELLED notice with removeFromActiveWork=true for eligible participants, owners, managers and affected stations, including corrected-station operators. Repeat cancellation is a no-op; completed lots return 409 COMPLETED_LOT_IMMUTABLE. See README.md for payloads and UI cleanup.",
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
                                                       "body":  {
                                                                    "mode":  "raw",
                                                                    "raw":  "{\r\n    \"reason\":  \"Order cancelled\"\r\n}",
@@ -3214,43 +3129,43 @@
                                                   }
                                   },
                                   {
-                                      "name": "POST /api/v1/lots/{id}/trolley-link",
-                                      "request": {
-                                          "method": "POST",
-                                          "header": [
-                                              {
-                                                  "key": "Accept",
-                                                  "value": "application/json"
-                                              },
-                                              {
-                                                  "key": "Content-Type",
-                                                  "value": "application/json"
-                                              }
-                                          ],
-                                          "url": {
-                                              "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley-link",
-                                              "host": [
-                                                  "{{baseUrl}}"
-                                              ],
-                                              "path": [
-                                                  "api",
-                                                  "v1",
-                                                  "lots",
-                                                  "{{lotId}}",
-                                                  "trolley-link"
-                                              ]
-                                          },
-                                          "description": "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history. On Style Configurator PAD, also replaces the trolley before first acceptance. This POST retains the NFC/trolley response shape; PUT /lots/{id}/trolley returns lot details.",
-                                          "body": {
-                                              "mode": "raw",
-                                              "raw": "{\r\n    \"trolleyId\":  \"{{trolleyId}}\"\r\n}",
-                                              "options": {
-                                                  "raw": {
-                                                      "language": "json"
+                                      "name":  "POST /api/v1/lots/{id}/trolley-link",
+                                      "request":  {
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Accept",
+                                                                         "value":  "application/json"
+                                                                     },
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "url":  {
+                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley-link",
+                                                                  "host":  [
+                                                                               "{{baseUrl}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "api",
+                                                                               "v1",
+                                                                               "lots",
+                                                                               "{{lotId}}",
+                                                                               "trolley-link"
+                                                                           ]
+                                                              },
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
+                                                      "body":  {
+                                                                   "mode":  "raw",
+                                                                   "raw":  "{\r\n    \"trolleyId\":  \"{{trolleyId}}\"\r\n}",
+                                                                   "options":  {
+                                                                                   "raw":  {
+                                                                                               "language":  "json"
+                                                                                           }
+                                                                               }
+                                                               }
                                                   }
-                                              }
-                                          }
-                                      }
                                   },
                                   {
                                       "name":  "POST /api/v1/lots/{id}/dispatch",
@@ -3383,7 +3298,7 @@
                                                                                "pause"
                                                                            ]
                                                               },
-                                                      "description":  "Pauses an IN_PROGRESS execution, records a state event and retains started_at and active machine reservations. Returns {id,status:PAUSED}. Reported elapsed duration continues to include paused time; show a PAUSED status without subtracting the pause from the backend elapsed timer. Existing process/shift/channel scope applies. See README.md for the timing example.",
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
                                                       "body":  {
                                                                    "mode":  "raw",
                                                                    "raw":  "{\r\n\r\n}",
@@ -3422,7 +3337,7 @@
                                                                                "resume"
                                                                            ]
                                                               },
-                                                      "description":  "Resumes a PAUSED execution as IN_PROGRESS without resetting started_at or reopening machine usage. Returns {id,status:IN_PROGRESS}. Elapsed duration includes the pause; start 10:00, pause 10:10, resume 10:30, complete 10:40 reports 40 minutes. Existing process/shift/channel scope applies.",
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
                                                       "body":  {
                                                                    "mode":  "raw",
                                                                    "raw":  "{\r\n\r\n}",
@@ -3617,7 +3532,7 @@
                                                                                "replace-machine"
                                                                            ]
                                                               },
-                                                      "description":  "Replaces active machine usage for this execution using oldMachineNfcUid,newMachineNfcUid,reason. The replacement must be available and belong to the process/station. Closes old usage, opens replacement usage and increments the lot version for a LOT_UPDATED refresh, including while paused. Refresh currentMachineId/currentMachineName; physical NFC tags remain attached to their machines.",
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
                                                       "body":  {
                                                                    "mode":  "raw",
                                                                    "raw":  "{\r\n    \"oldMachineNfcUid\":  \"{{deviceNfcUid}}\",\r\n    \"newMachineNfcUid\":  \"{{replacementDeviceNfcUid}}\",\r\n    \"reason\":  \"Machine unavailable\"\r\n}",
@@ -3695,7 +3610,7 @@
                                                                                "wrong-station-override"
                                                                            ]
                                                               },
-                                                      "description":  "Requires existing OVERRIDE/channel and station scope. Body contains actualStationId and a non-blank reason of at most 500 characters. Returns visit id,lot_id,station_id,status,version. Atomically invalidates old pending destination alerts and queues corrected eligible updates, including incoming for a dispatched lot. Refresh both station lists; never redirect an old alert locally. Same-station correction is a no-op. Later cancellation includes eligible corrected-station operators in durable private cleanup notices. See README.md.",
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
                                                       "body":  {
                                                                    "mode":  "raw",
                                                                    "raw":  "{\r\n    \"actualStationId\":  \"{{stationId}}\",\r\n    \"reason\":  \"Approved station override\"\r\n}",
@@ -4630,44 +4545,34 @@
                      "name":  "17 Notifications",
                      "item":  [
                                   {
-                                      "name": "GET /api/v1/notifications",
-                                      "request": {
-                                          "method": "GET",
-                                          "header": [
-                                              {
-                                                  "key": "Accept",
-                                                  "value": "application/json"
-                                              }
-                                          ],
-                                          "url": {
-                                              "raw": "{{baseUrl}}/api/v1/notifications?page=0&size=20",
-                                              "host": [
-                                                  "{{baseUrl}}"
-                                              ],
-                                              "path": [
-                                                  "api",
-                                                  "v1",
-                                                  "notifications"
-                                              ],
-                                              "query": [
-                                                  {
-                                                      "key": "page",
-                                                      "value": "0"
-                                                  },
-                                                  {
-                                                      "key": "size",
-                                                      "value": "20"
-                                                  },
-                                                  {
-                                                      "key": "status",
-                                                      "value": "READY,DISPATCHED",
-                                                      "disabled": true,
-                                                      "description": "Returns only the authenticated user inbox as {items,page,size,totalElements} on PC or PAD with READ access. Rows contain id,event_type,payload,created_at,delivered_at. Deduplicate with payload.eventId, not row id. Optional status filters use current lot status before counts/pagination; include CANCELLED to fetch terminal cleanup. LOT_CANCELLED is a minimal payload without execution details; removeFromActiveWork=true removes the lot from active views. Revoked scope returns detailsUnavailable=true without reason/actor; hidden fields cannot match search or affect counts. WORK_READY differs from INCOMING_LOT, and historical=true clears obsolete phase flags. Delivered means broker acceptance, not user read. Browser clients use REST polling; see README.md."
+                                      "name":  "GET /api/v1/notifications",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Accept",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "url":  {
+                                                                  "raw":  "{{baseUrl}}/api/v1/notifications?limit=50",
+                                                                  "host":  [
+                                                                               "{{baseUrl}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "api",
+                                                                               "v1",
+                                                                               "notifications"
+                                                                           ],
+                                                                  "query":  [
+                                                                                {
+                                                                                    "key":  "limit",
+                                                                                    "value":  "50"
+                                                                                }
+                                                                            ]
+                                                              },
+                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
                                                   }
-                                              ]
-                                          },
-                                          "description": "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history. Optional status combines with search and authorization before pagination. Notifications use current lot status. See ../LOT_STATUS_FILTERS.md."
-                                      }
                                   }
                               ]
                  },
