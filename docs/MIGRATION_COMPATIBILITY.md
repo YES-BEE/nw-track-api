@@ -20,6 +20,10 @@ reports/demo database before applying pending migrations.
 - V17 cancellation/durable-delivery migration remains unchanged from `b07dfe6`.
 - V18 applies the PAD/trolley/tag grants as one forward-only, idempotent change.
 
+The application changes from `b07dfe6` have been reverted. V17 is retained as
+immutable deployed history so existing databases still validate; keeping its SQL
+does not restore the reverted Java cancellation, handoff or notification APIs.
+
 Missing version numbers 15 and 16 are intentional. No SQL should be run to invent
 history entries for them. The frontend API contract is unchanged by this fix.
 
@@ -59,4 +63,4 @@ uses frozen historical V12/V13 fixtures, independently of the current migration
 inventory. It upgrades databases stopped at original V12, V13, V14 and unchanged V17, checks that
 applied checksums and edited report data survive, validates final access grants and
 checks that a repeated migration performs no work. The normal application integration
-suite separately exercises a fresh database and cancellation/history upgrades.
+suite separately exercises a fresh database and the restored application workflows.

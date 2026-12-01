@@ -147,9 +147,7 @@ DELETE /api/v1/lots/{lotId}/trolley
 ```
 
 Both calls return the updated lot. Style Configurator can use them only for owned
-styles' lots. Style Configurator linking requires READY, with an additional
-initial DISPATCHED handoff replacement path described in [trolley reassignment](TROLLEY_REASSIGNMENT.md).
-Other existing lot-management mappings allow READY, AT_STATION or READY_FOR_DISPATCH.
+styles' lots. Mapping requires lot status READY, AT_STATION or READY_FOR_DISPATCH.
 Inactive trolleys, occupied trolleys and already-mapped lots are rejected; unassign
 before assigning a different trolley. Unassignment is idempotent and restores the
 previous lot location. Trolleys cannot be removed while a lot is dispatched, processing,

@@ -3,12 +3,6 @@
 For the V12/V13 startup checksum failure and corrected migration layout, see
 [migration compatibility](docs/MIGRATION_COMPATIBILITY.md) before deploying the updated image.
 
-Frontend implementers: start with the [NW Track frontend handoff](docs/postman/README.md)
-for the updated API contracts, payloads, permissions, polling/reconnect rules and acceptance checks.
-
-For cancellation cleanup, immediate process/station handoffs, durable notification
-retries and administrator recovery APIs, see [cancellation and delivery](docs/CANCELLATION_AND_NOTIFICATION_DELIVERY.md).
-
 For the agreed dashboard/display screen fields and refresh contract, see [Dashboard and factory displays](docs/DASHBOARD_DISPLAY.md).
 
 For the eight streamed XLSX/CSV/PDF reports, required date filters, database-backed catalogue, and export audit history, see [Reports and Analysis API](docs/REPORTS_API.md).
@@ -167,16 +161,6 @@ Use the returned JWT as `Authorization: Bearer <token>`.
 ## Frontend integration handoff
 
 Import the collection and LAN environment from [docs/postman](docs/postman/README.md). It includes 157 requests in 22 use-case folders. The [v21 role/module contract](docs/ROLE_MODULES_V21.md) documents custom roles, independent screen grants, Style Configurator ownership and migration. Process-only assignments, NFC modes and final QC remain documented in the [configuration design](docs/CONFIGURATION_V8_DESIGN.md).
-
-## Backend payload and workflow updates
-
-- [Exact lot status filters](docs/LOT_STATUS_FILTERS.md)
-- [Live notification payloads](docs/NOTIFICATION_PAYLOAD.md)
-- [Trolley replacement and process Start placement](docs/TROLLEY_REASSIGNMENT.md)
-
-Style collection items include total_quantity, calculated from current lot
-quantities with zero for absent quantities, separately from planned lot_quantity.
-These features use existing tables and require no new Flyway migration.
 
 ## API documentation
 

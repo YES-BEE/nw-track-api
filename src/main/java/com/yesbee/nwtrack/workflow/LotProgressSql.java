@@ -119,7 +119,7 @@ public final class LotProgressSql {
           join process_executions pe on pe.station_visit_id=sv.id
           join processes p on p.id=pe.process_id
           where sv.lot_id=l.id and lr.sequence_no=l.current_route_sequence
-           and pe.status not in ('COMPLETED','SKIPPED','CANCELLED')
+           and pe.status not in ('COMPLETED','SKIPPED')
           order by case pe.status when 'IN_PROGRESS' then 0 when 'PAUSED' then 1 when 'BLOCKED' then 2 else 3 end,pe.sequence_no,pe.id
           limit 1
          ) current_process on true
@@ -136,7 +136,7 @@ public final class LotProgressSql {
           from lot_route_entries lr
           join stations st on st.id=lr.station_id
           join station_visits sv on sv.lot_route_entry_id=lr.id
-          where lr.lot_id=l.id and lr.sequence_no>l.current_route_sequence and l.status not in ('COMPLETED','CANCELLED')
+          where lr.lot_id=l.id and lr.sequence_no>l.current_route_sequence
            and exists(
             select 1 from process_executions pe
             where pe.station_visit_id=sv.id
@@ -148,7 +148,7 @@ public final class LotProgressSql {
          left join lateral (
           select pe.id execution_id,p.id process_id,p.name process_name,p.code process_code,p.nfc_mode,p.quality,pe.reason,pe.status
           from process_executions pe join processes p on p.id=pe.process_id
-          where pe.station_visit_id=next_step.visit_id and pe.status not in ('COMPLETED','SKIPPED','CANCELLED')
+          where pe.station_visit_id=next_step.visit_id and pe.status not in ('COMPLETED','SKIPPED')
           order by pe.sequence_no,pe.id
           limit 1
          ) next_process on true

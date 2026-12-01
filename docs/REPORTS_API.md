@@ -1,10 +1,5 @@
 # Reports and Analysis API
 
-Cancellation uses explicit `CANCELLED` execution/visit statuses. Interrupted process
-duration ends at `process_executions.cancelled_at`; lot duration ends at `lots.cancelled_at`.
-Successful-completion counts continue to exclude cancelled work. NFC asset assignments
-are retained. See [cancellation and notification delivery](CANCELLATION_AND_NOTIFICATION_DELIVERY.md).
-
 NW Track exposes eight database-backed report categories. Report files are generated from the production records visible to the authenticated user and streamed to the client rather than assembled fully in memory.
 
 ## Catalogue
