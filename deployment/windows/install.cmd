@@ -15,15 +15,37 @@ goto run_script
 :require_admin
 net session >nul 2>&1
 if %errorlevel% equ 0 goto run_script
-echo Requesting Windows Administrator approval...
-set "NWTRACK_INSTALL_ADMIN=%~dp0install-admin.cmd"
-set "NWTRACK_INSTALL_ARGS=%*"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$launch = @{FilePath=$env:NWTRACK_INSTALL_ADMIN; Verb='RunAs'}; if (-not [string]::IsNullOrWhiteSpace($env:NWTRACK_INSTALL_ARGS)) { $launch.ArgumentList=$env:NWTRACK_INSTALL_ARGS }; Start-Process @launch"
+set "NWTRACK_TAILSCALE_PREPARED="
+if /I "%ACTION%"=="start" goto prepare_tailscale
+if /I not "%ACTION%"=="remove" goto request_admin
+:prepare_tailscale
+if not exist "%ProgramFiles%\Tailscale\tailscale.exe" goto request_admin
+echo Preparing Tailscale in the signed-in Windows session...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %* -TailscaleUserSetup
 if errorlevel 1 (
-  echo Administrator approval was cancelled or could not be started.
+  echo Tailscale setup failed. Review the error above and retry from the Windows account signed in to Tailscale.
   exit /b 1
 )
-echo Continue in the elevated NW Track window. It will pause before closing.
+set "NWTRACK_TAILSCALE_PREPARED=-TailscalePrepared"
+:request_admin
+echo Requesting Windows Administrator approval...
+set "NWTRACK_INSTALL_ADMIN=%~dp0install-admin.cmd"
+set "NWTRACK_INSTALL_ARGS=%* %NWTRACK_TAILSCALE_PREPARED%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$launch = @{FilePath=$env:NWTRACK_INSTALL_ADMIN; Verb='RunAs'; Wait=$true; PassThru=$true}; if (-not [string]::IsNullOrWhiteSpace($env:NWTRACK_INSTALL_ARGS)) { $launch.ArgumentList=$env:NWTRACK_INSTALL_ARGS }; $process=Start-Process @launch; exit $process.ExitCode"
+if errorlevel 1 (
+  echo Administrator setup failed or approval was cancelled. Review the administrator window above.
+  exit /b 1
+)
+if defined NWTRACK_TAILSCALE_PREPARED if /I "%ACTION%"=="start" (
+  echo Finishing Tailscale setup in the signed-in Windows session...
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %* -TailscaleUserFinalize
+  if errorlevel 1 (
+    echo Tailscale setup failed. Review the error above.
+    exit /b 1
+  )
+  echo Tailscale setup completed. Press any key to close this window.
+  pause >nul
+)
 exit /b 0
 
 :run_script
