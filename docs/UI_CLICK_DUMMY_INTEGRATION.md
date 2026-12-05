@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # Current configuration UI: frontend integration map
 
 Source: [NW_Track_Configurations_MUI_v8.html](../NW_Track_Configurations_MUI_v8.html). Contract checked against the repository controllers and services on 4 November 2026. This guide covers only the three existing screens: Process Configurations, Storage Configurations and Tag Management. Future screens can add sections using the same field/action tables.

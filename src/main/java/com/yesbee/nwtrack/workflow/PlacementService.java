@@ -5,6 +5,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.validation.constraints.NotNull;
+import com.yesbee.nwtrack.storage.StorageUnitService;
+import com.fasterxml.jackson.annotation.JsonAlias;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -16,11 +18,13 @@ public class PlacementService {
     private final JdbcTemplate jdbc;
     private final StationAccessService access;
     private final TrolleyAssignmentService assignments;
+    private final StorageUnitService storage;
 
-    public PlacementService(JdbcTemplate jdbc, StationAccessService access, TrolleyAssignmentService assignments) {
+    public PlacementService(JdbcTemplate jdbc, StationAccessService access, TrolleyAssignmentService assignments, StorageUnitService storage) {
         this.jdbc = jdbc;
         this.access = access;
         this.assignments = assignments;
+        this.storage = storage;
     }
 
     @Transactional
@@ -41,12 +45,13 @@ public class PlacementService {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         if (command.destinationType() == DestinationType.STORAGE) {
             if (command.storageLocationId() == null) throw new BusinessRuleException("STORAGE_REQUIRED", "Storage Location is required");
-            Integer validStorage=jdbc.queryForObject("select count(*) from storage_locations where id=? and station_id=? and active",Integer.class,command.storageLocationId(),visit.stationId());
-            if(validStorage==null||validStorage==0)throw new BusinessRuleException("STORAGE_STATION_MISMATCH","Storage Location does not belong to the receiving Station");
+            storage.assertAvailable(command.storageLocationId());
             UUID occupancyId = UUID.randomUUID();
             jdbc.update("insert into storage_occupancies(id,lot_id,station_id,storage_location_id,stored_by,stored_at) values (?,?,?,?,?,?)",
                     occupancyId, visit.lotId(), visit.stationId(), command.storageLocationId(), operatorId, now);
             jdbc.update("update lots set status='IN_STORAGE',current_location_type='STORAGE',current_location_id=?,version=version+1 where id=?", command.storageLocationId(), visit.lotId());
+            jdbc.update("insert into lot_location_events(lot_id,location_type,location_id,actor_id) values (?,'STORAGE',?,?)",
+                    visit.lotId(), command.storageLocationId(), operatorId);
         } else {
             if (command.processExecutionId() == null) throw new BusinessRuleException("PROCESS_REQUIRED", "Process execution is required");
             Integer validProcess=jdbc.queryForObject("select count(*) from process_executions where id=? and station_visit_id=?",Integer.class,command.processExecutionId(),visitId);
@@ -60,7 +65,8 @@ public class PlacementService {
         return new PlacementResult(visit.lotId(), command.destinationType(), now);
     }
     public enum DestinationType { PROCESS_AREA, STORAGE }
-    public record PlacementCommand(@NotNull DestinationType destinationType, UUID processExecutionId, UUID storageLocationId) {}
+    public record PlacementCommand(@NotNull DestinationType destinationType, UUID processExecutionId,
+                                   @JsonAlias("storageUnitId") UUID storageLocationId) {}
     public record PlacementResult(UUID lotId, DestinationType destinationType, OffsetDateTime placedAt) {}
     private record VisitRow(UUID lotId, UUID stationId) {}
 }

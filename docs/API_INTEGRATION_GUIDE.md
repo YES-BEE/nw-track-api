@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # NW Track client integration guide
 
 For the latest HTML, start with the [v21 screen, field and action integration handoff](UI_V21_API_INTEGRATION.md). It covers login, configurations, styles, users and roles, and identifies unsupported fields/actions. The [earlier configuration-only mapping](UI_CLICK_DUMMY_INTEGRATION.md) remains available for the v8 dummy.

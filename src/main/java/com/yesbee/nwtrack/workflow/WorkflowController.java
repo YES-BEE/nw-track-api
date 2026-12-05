@@ -20,7 +20,7 @@ public class WorkflowController {
     public WorkflowController(PlacementService placements, ActorResolver actors) { this.placements = placements; this.actors = actors; }
 
     @PostMapping("/{visitId}/receive-and-place")
-    @Operation(summary = "Receive and place a lot", description = "Places the lot in its process or storage area before releasing its trolley")
+    @Operation(summary = "Receive and place a lot", description = "Places the lot in its process or Storage Unit before releasing its trolley")
     @PreAuthorize("isAuthenticated()")
     public PlacementService.PlacementResult receiveAndPlace(@PathVariable UUID visitId, @AuthenticationPrincipal Jwt jwt,
                                                              @Valid @RequestBody PlacementService.PlacementCommand command) {

@@ -1097,7 +1097,7 @@
                                                   }
                                   },
                                   {
-                                      "name":  "Register storage area tag",
+                                      "name":  "Register storage unit tag",
                                       "request":  {
                                                       "method":  "POST",
                                                       "header":  [
@@ -1124,7 +1124,7 @@
                                                       "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
                                                       "body":  {
                                                                    "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"name\":  \"storage area tag\",\r\n    \"uid\":  \"{{storageNfcUid}}\"\r\n}",
+                                                                   "raw":  "{\r\n    \"name\":  \"storage unit tag\",\r\n    \"uid\":  \"{{storageNfcUid}}\"\r\n}",
                                                                    "options":  {
                                                                                    "raw":  {
                                                                                                "language":  "json"
@@ -1976,473 +1976,20 @@
                  {
                      "name":  "08 Storage configuration",
                      "item":  [
-                                  {
-                                      "name":  "POST /api/v1/storage-areas",
-                                      "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"storageNumber\":  \"STORE-{{$timestamp}}\",\r\n    \"description\":  \"Incoming lots\",\r\n    \"stationNumber\":  \"01\",\r\n    \"nfcUid\":  \"{{storageNfcUid}}\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-areas",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "PUT /api/v1/storage-areas/{id}",
-                                      "request":  {
-                                                      "method":  "PUT",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas/{{storageAreaId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas",
-                                                                               "{{storageAreaId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"storageNumber\":  \"STORE-{{$timestamp}}\",\r\n    \"description\":  \"Incoming lots\",\r\n    \"stationNumber\":  \"01\",\r\n    \"nfcUid\":  \"{{storageNfcUid}}\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
-                                  {
-                                      "name":  "PATCH /api/v1/storage-areas/{id}/status",
-                                      "request":  {
-                                                      "method":  "PATCH",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas/{{storageAreaId}}/status",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas",
-                                                                               "{{storageAreaId}}",
-                                                                               "status"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"active\":  true\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
-                                  {
-                                      "name":  "POST /api/v1/storage-areas/{areaId}/units",
-                                      "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas/{{storageAreaId}}/units",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas",
-                                                                               "{{storageAreaId}}",
-                                                                               "units"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"code\":  \"UNIT-{{$timestamp}}\",\r\n    \"name\":  \"Rack A\",\r\n    \"nfcUids\":  [\r\n                    \"{{storageUnitNfcUid}}\"\r\n                ]\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
-                                  {
-                                      "name":  "PUT /api/v1/storage-units/{id}",
-                                      "request":  {
-                                                      "method":  "PUT",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-units",
-                                                                               "{{storageUnitId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"code\":  \"UNIT-{{$timestamp}}\",\r\n    \"name\":  \"Rack A\",\r\n    \"nfcUids\":  [\r\n                    \"{{storageUnitNfcUid}}\"\r\n                ]\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-areas/{areaId}/units",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas/{{storageAreaId}}/units",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas",
-                                                                               "{{storageAreaId}}",
-                                                                               "units"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-units/{id}",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-units",
-                                                                               "{{storageUnitId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-areas/{id}",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas/{{storageAreaId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas",
-                                                                               "{{storageAreaId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "DELETE /api/v1/storage-areas/{id}",
-                                      "request":  {
-                                                      "method":  "DELETE",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-areas/{{storageAreaId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-areas",
-                                                                               "{{storageAreaId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "POST /api/v1/storage-locations",
-                                      "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-locations",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-locations"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"stationId\":  \"{{stationId}}\",\r\n    \"storageAreaId\":  \"{{storageAreaId}}\",\r\n    \"code\":  \"UNIT-{{$timestamp}}\",\r\n    \"name\":  \"Rack A\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-locations",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-locations",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-locations"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-locations/{id}",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-locations",
-                                                                               "{{storageUnitId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "GET /api/v1/storage-locations/{id}/occupancies",
-                                      "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}/occupancies",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-locations",
-                                                                               "{{storageUnitId}}",
-                                                                               "occupancies"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
-                                  },
-                                  {
-                                      "name":  "PATCH /api/v1/storage-locations/{id}/status",
-                                      "request":  {
-                                                      "method":  "PATCH",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}/status",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-locations",
-                                                                               "{{storageUnitId}}",
-                                                                               "status"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"active\":  true\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
                               ]
                  },
                  {
@@ -3193,45 +2740,7 @@
                                                       "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
                                                   }
                                   },
-                                  {
-                                      "name":  "POST /api/v1/storage-locations/{id}/retrieve",
-                                      "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}/retrieve",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "storage-locations",
-                                                                               "{{storageUnitId}}",
-                                                                               "retrieve"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"lotId\":  \"{{lotId}}\",\r\n    \"trolleyId\":  \"{{trolleyId}}\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
-                                  },
+
                                   {
                                       "name":  "Start process — process tag",
                                       "request":  {
@@ -5145,6 +4654,429 @@
                      }
                  }
              ]
+},
+{
+    "name": "Standalone Storage Units",
+    "item": [
+        {
+            "name": "GET /api/v1/storage-units",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "POST /api/v1/storage-units",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"code\": \"SU-{{$timestamp}}\",\n  \"name\": \"Rack 1\",\n  \"tagId\": \"{{storageTagId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "GET /api/v1/storage-units/{{storageUnitId}}",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units",
+                        "{{storageUnitId}}"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "PUT /api/v1/storage-units/{{storageUnitId}}",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units",
+                        "{{storageUnitId}}"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"code\": \"SU-001\",\n  \"name\": \"Rack 1\",\n  \"tagId\": \"{{storageTagId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "PATCH /api/v1/storage-units/{{storageUnitId}}/status",
+            "request": {
+                "method": "PATCH",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}/status",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units",
+                        "{{storageUnitId}}",
+                        "status"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"active\": false\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "DELETE /api/v1/storage-units/{{storageUnitId}}",
+            "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units",
+                        "{{storageUnitId}}"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "GET /api/v1/storage-units/{{storageUnitId}}/occupancies",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}/occupancies",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units",
+                        "{{storageUnitId}}",
+                        "occupancies"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "POST /api/v1/storage-units/{{storageUnitId}}/retrieve",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-units/{{storageUnitId}}/retrieve",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-units",
+                        "{{storageUnitId}}",
+                        "retrieve"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"lotId\": \"{{lotId}}\",\n  \"trolleyId\": \"{{trolleyId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "GET /api/v1/storage-locations",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "POST /api/v1/storage-locations",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"code\": \"SU-{{$timestamp}}\",\n  \"name\": \"Rack 1\",\n  \"tagId\": \"{{storageTagId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "GET /api/v1/storage-locations/{{storageUnitId}}",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations",
+                        "{{storageUnitId}}"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "PUT /api/v1/storage-locations/{{storageUnitId}}",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations",
+                        "{{storageUnitId}}"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"code\": \"SU-001\",\n  \"name\": \"Rack 1\",\n  \"tagId\": \"{{storageTagId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "PATCH /api/v1/storage-locations/{{storageUnitId}}/status",
+            "request": {
+                "method": "PATCH",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}/status",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations",
+                        "{{storageUnitId}}",
+                        "status"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"active\": false\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "DELETE /api/v1/storage-locations/{{storageUnitId}}",
+            "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations",
+                        "{{storageUnitId}}"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "GET /api/v1/storage-locations/{{storageUnitId}}/occupancies",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}/occupancies",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations",
+                        "{{storageUnitId}}",
+                        "occupancies"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "POST /api/v1/storage-locations/{{storageUnitId}}/retrieve",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/storage-locations/{{storageUnitId}}/retrieve",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "storage-locations",
+                        "{{storageUnitId}}",
+                        "retrieve"
+                    ]
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"lotId\": \"{{lotId}}\",\n  \"trolleyId\": \"{{trolleyId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        }
+    ]
 }
 ]
 }

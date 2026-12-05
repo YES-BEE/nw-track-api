@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # Process-only assignments and mock configuration contract
 
 Confirmed 4 November 2026. This revision supersedes the earlier requirement for separate station assignments and additional required form fields.

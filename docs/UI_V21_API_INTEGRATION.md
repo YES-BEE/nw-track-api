@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # NW Track v21 UI → API integration handoff
 
 Source: [NW_Track_Role_Based_Modules_v21.html](../NW_Track_Role_Based_Modules_v21.html). Updated **7 November 2026** for Flyway V6 and the implemented role/module APIs. The backend now matches v21's role creation, role assignment, independent screen grants, Style Configurator and custom module placeholders. The HTML remains a click dummy; replace its handlers with these API calls. Missing style business fields remain explicitly identified below.

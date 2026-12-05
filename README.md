@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](docs/STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # NW Track API
 
 For the V12/V13 startup checksum failure and corrected migration layout, see

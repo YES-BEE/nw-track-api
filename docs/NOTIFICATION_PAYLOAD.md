@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # Notification payload additions for NW PAD
 
 GET `/api/v1/notifications`, `/user/queue/events` and authorized station topics

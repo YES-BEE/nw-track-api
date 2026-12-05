@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # Configuration v8: implemented design
 
 > Authorization update: V6 replaces the fixed-only desktop access model below. Use [ROLE_MODULES_V21.md](ROLE_MODULES_V21.md) for current custom roles, independent module grants and Style Configurator. Earlier role tables are historical v8 context.

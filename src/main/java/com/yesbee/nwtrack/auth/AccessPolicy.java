@@ -48,8 +48,8 @@ public class AccessPolicy {
         return "(not "+alias+".active or "+alias+".process_id in(select p.id from processes p where "+processPredicate("p.id")+")"
             +" or "+alias+".machine_id in(select m.id from machines m where "+processPredicate("m.process_id")+")"
             +" or "+alias+".station_id in(select s.id from stations s where "+stationPredicate("s.id")+")"
-            +" or "+alias+".storage_area_id in(select sa.id from storage_areas sa where "+stationPredicate("sa.station_id")+")"
-            +" or "+alias+".storage_location_id in(select sl.id from storage_locations sl where "+stationPredicate("sl.station_id")+"))";
+
+            +" or "+alias+".storage_location_id is not null)";
     }
     public void tag(UUID id){
         if(pcStyleConfigurator()&&hasModule("tags"))return;
@@ -61,8 +61,7 @@ public class AccessPolicy {
             case "PROCESS" -> readProcess(id);
             case "MACHINE" -> readProcess(jdbc.queryForObject("select process_id from machines where id=?",UUID.class,id));
             case "STATION" -> station(id);
-            case "STORAGE_AREA" -> station(jdbc.queryForObject("select station_id from storage_areas where id=?",UUID.class,id));
-            case "STORAGE_UNIT" -> station(jdbc.queryForObject("select station_id from storage_locations where id=?",UUID.class,id));
+            case "STORAGE_UNIT" -> storage();
             default -> {if(!global())throw new AccessDeniedException("Asset requires global access");}
         }
     }
@@ -94,7 +93,7 @@ public class AccessPolicy {
     public void station(UUID station) { station(actor(),station,false); }
     public void station(UUID actor,UUID station,boolean operating) {
         if(global(actor)) return;
-        if(actor.equals(this.actor())&&pcStyleConfigurator()&&(hasModule("process")||hasModule("storage")))return;
+        if(!operating&&actor.equals(this.actor())&&pcStyleConfigurator()&&(hasModule("process")||hasModule("storage")))return;
         Integer count=jdbc.queryForObject("select count(*) from user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where upa.user_id=? and p.station_id=? and p.active and s.active"+(operating?" and upa.active_on_shift":""),Integer.class,actor,station);
         if(count==null||count==0) throw new AccessDeniedException("Station is outside the user's assignments");
     }
@@ -142,6 +141,7 @@ public class AccessPolicy {
         if(analyticsGlobal())return;
         station(id);
     }
+    public void storage() { session(); }
     public void lot(UUID id) {
         if(jdbc.queryForObject("select count(*) from lots l where l.id=? and "+lotPredicate("l.id"),Integer.class,id)==0) throw new AccessDeniedException("Lot is outside the user's assignments");
     }

@@ -1,3 +1,5 @@
+> **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
+
 # v21 roles and module authorization Ã¢â‚¬â€ V6 contract
 
 Implemented 7 November 2026. This supersedes the earlier fixed-role/module limitations in the v8 documentation. The backend now supports custom roles, independent desktop module grants and custom module placeholders. The click dummy remains a reference UI: its localStorage handlers must be replaced by these APIs using the [updated field/action handoff](UI_V21_API_INTEGRATION.md).

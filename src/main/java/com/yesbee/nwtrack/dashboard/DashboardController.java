@@ -159,7 +159,7 @@ public class DashboardController {
          case l.current_location_type
           when 'TROLLEY' then (select t.code from trolleys t where t.id=l.current_location_id)
           when 'PROCESS_AREA' then (select coalesce(nullif(st.name,''),st.code) from stations st where st.id=l.current_location_id)
-          when 'STORAGE' then (select coalesce(nullif(sl.name,''),sl.code) from storage_locations sl where sl.id=l.current_location_id)
+          when 'STORAGE' then (select 'Storage Unit '||sl.code from storage_locations sl where sl.id=l.current_location_id)
           when 'COMPLETED' then 'Completed' when 'CANCELLED' then 'Cancelled' else null end location_label
         from lots l join styles s on s.id=l.style_id
         left join lateral (

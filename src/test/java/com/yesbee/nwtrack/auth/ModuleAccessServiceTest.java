@@ -9,23 +9,17 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ModuleAccessServiceTest {
-    @Test void storageModuleAllowsOnlyStationCollectionOnPcAndPad(){
-        for(String channel:List.of("PC","PAD")){
-            var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
-            UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-            when(access.clientType()).thenReturn(channel);when(access.role()).thenReturn("CUSTOM_STORAGE");
-            when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("storage").build());
-            when(access.modulesForUsername("storage")).thenReturn(List.of(Map.of("key","storage")));
-            when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(0);
-            var modules=new ModuleAccessService(jdbc,access);
-            modules.authorize("/api/v1/stations","GET");
-            assertThat(modules.storageStationChoices()).isTrue();
-            verify(access,never()).require(anyString());
-            when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(1);
-            assertThatThrownBy(()->modules.authorize("/api/v1/stations","GET")).isInstanceOf(AccessDeniedException.class);
-            when(access.modulesForUsername("storage")).thenReturn(List.of());
-            assertThat(modules.storageStationChoices()).isFalse();
-        }
+    @Test void givenStorageModuleWhenAccessingUnitsThenStationConfigurationIsNotGranted(){
+        var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
+        UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
+        when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(0);
+        when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("CUSTOM_STORAGE");
+        when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("storage").build());
+        when(access.modulesForUsername("storage")).thenReturn(List.of(Map.of("key","storage")));
+        var modules=new ModuleAccessService(jdbc,access);
+        modules.authorize("/api/v1/storage-units","GET");
+        assertThatThrownBy(()->modules.authorize("/api/v1/stations","GET")).isInstanceOf(AccessDeniedException.class);
+        verify(access,never()).require(anyString());
     }
     @Test void pendingInitialPasswordAllowsPasswordSetupButBlocksApplicationData(){
         var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
@@ -60,7 +54,7 @@ class ModuleAccessServiceTest {
         modules.authorize("/api/v1/lots/"+UUID.randomUUID(),"PUT");
         modules.authorize("/api/v1/processes","POST");
         modules.authorize("/api/v1/nfc-tags","POST");
-        modules.authorize("/api/v1/storage-areas","POST");
+        modules.authorize("/api/v1/storage-units","POST");
         modules.authorize("/api/v1/trolleys","GET");
         assertThatThrownBy(()->modules.authorize("/api/v1/styles/"+UUID.randomUUID()+"/processes","PUT")).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(()->modules.authorize("/api/v1/lots/"+UUID.randomUUID()+"/dispatch","POST")).isInstanceOf(AccessDeniedException.class);

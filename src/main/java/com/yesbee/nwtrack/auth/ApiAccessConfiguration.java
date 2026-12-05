@@ -23,13 +23,12 @@ public class ApiAccessConfiguration implements WebMvcConfigurer {
                 String resource=parts[0].equals("displays")&&parts.length>1?parts[1]:parts[0];
                 if(parts.length>index) {
                     UUID id=null;try{id=UUID.fromString(parts[index]);}catch(IllegalArgumentException ignored){}
-                    boolean tagAssetRead="GET".equals(request.getMethod())&&access.padTagManager()&&Set.of("stations","processes","machines","storage-areas","storage-units","storage-locations").contains(resource);
+                    boolean tagAssetRead="GET".equals(request.getMethod())&&access.padTagManager()&&Set.of("stations","processes","machines","storage-units","storage-locations").contains(resource);
                     if(id!=null&&!tagAssetRead) switch(resource) {
                         case "stations" -> {if(path.startsWith("/api/v1/displays/"))access.analyticsStation(id);else access.station(id);}
                         case "processes" -> access.readProcess(id);
                         case "machines" -> access.readProcess(jdbc.queryForObject("select process_id from machines where id=?",UUID.class,id));
-                        case "storage-areas" -> access.station(jdbc.queryForObject("select station_id from storage_areas where id=?",UUID.class,id));
-                        case "storage-units","storage-locations" -> access.station(jdbc.queryForObject("select station_id from storage_locations where id=?",UUID.class,id));
+                        case "storage-units","storage-locations" -> access.storage();
                         case "station-visits" -> access.station(jdbc.queryForObject("select station_id from station_visits where id=?",UUID.class,id));
                         case "process-executions" -> access.execution(access.actor(),id);
                         case "lots" -> {if(path.startsWith("/api/v1/displays/"))access.analyticsLot(id);else access.lot(id);}

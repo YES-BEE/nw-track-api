@@ -374,14 +374,14 @@ public class ReportService {
         String status=request.status();
         String sql="""
             with params as (select ?::timestamptz snapshot_at), report_rows as (
-             select s.style_number,l.lot_number,st.code station,sa.code storage_area,sl.code storage_location,
+             select s.style_number,l.lot_number,st.code production_station,sl.code storage_location,
               so.stored_at entry_time,so.retrieved_at exit_time,
               round(extract(epoch from (coalesce(so.retrieved_at,params.snapshot_at)-so.stored_at))/60.0,2) waiting_minutes,
               case when so.retrieved_at is null then 'WAITING' else 'RETRIEVED' end status,
               stored.display_name stored_by,retrieved.display_name retrieved_by
              from storage_occupancies so join lots l on l.id=so.lot_id join styles s on s.id=l.style_id
              join stations st on st.id=so.station_id join storage_locations sl on sl.id=so.storage_location_id
-             join storage_areas sa on sa.id=sl.storage_area_id cross join params
+             cross join params
              left join users stored on stored.id=so.stored_by left join users retrieved on retrieved.id=so.retrieved_by
              where %s
             )
@@ -395,8 +395,8 @@ public class ReportService {
                 "status","Status","occupancies","Occupancies","average_waiting_minutes","Average Waiting (minutes)",
                 "maximum_waiting_minutes","Maximum Waiting (minutes)"),
             section("Storage Details",details,true,
-                "style_number","Style No.","lot_number","Lot No.","station","Station",
-                "storage_area","Storage Area","storage_location","Storage Location",
+                "style_number","Style No.","lot_number","Lot No.","production_station","Production Station at Entry",
+                "storage_location","Storage Unit",
                 "entry_time","Entry Time","exit_time","Exit Time","waiting_minutes","Waiting (minutes)",
                 "status","Status","stored_by","Stored By","retrieved_by","Retrieved By"));
     }

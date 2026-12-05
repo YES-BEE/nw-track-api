@@ -24,10 +24,10 @@ public class ModuleAccessService {
         if(!Set.of("/api/v1/auth/me","/api/v1/auth/change-password","/api/v1/auth/logout").contains(path)
             &&jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,access.actor())>0)
             throw new AccessDeniedException("Change the initial password before using the application");
-        if ("GET".equals(method) && "/api/v1/stations".equals(path) && storageStationChoices()) return;
+
         if("PAD".equals(access.clientType())&&"STYLE_CONFIGURATOR".equals(access.role())){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");
-            boolean assets=method.equals("GET")&&(path.matches("/api/v1/(?:trolleys|stations|processes|machines|storage-areas|storage-units|storage-locations)(?:/[^/]+)?")||path.matches("/api/v1/storage-areas/[^/]+/units"));
+            boolean assets=method.equals("GET")&&(path.matches("/api/v1/(?:trolleys|stations|processes|machines|storage-units|storage-locations)(?:/[^/]+)?"));
             if(tags||(assets&&!path.equals("/api/v1/trolleys/available"))){requireAny("tags");return;}
             boolean styles=method.equals("GET")&&(path.equals("/api/v1/styles")||path.matches("/api/v1/styles/[^/]+(?:/lots)?"));
             boolean lots=method.equals("GET")&&(path.equals("/api/v1/lots")||path.matches("/api/v1/lots/[^/]+"));
@@ -67,7 +67,10 @@ public class ModuleAccessService {
         if(path.startsWith("/api/v1/reports")||path.endsWith("/progress")){requireAny("reports");return;}
         if(path.startsWith("/api/v1/nfc-tags")||path.startsWith("/api/v1/nfc-assignments")){requireAny("tags");return;}
         if(path.startsWith("/api/v1/processes")||path.startsWith("/api/v1/machines")){requireAny("process");return;}
-        if(path.startsWith("/api/v1/storage-areas")||path.startsWith("/api/v1/storage-units")||path.startsWith("/api/v1/storage-locations")){requireAny("storage");return;}
+        if(path.startsWith("/api/v1/storage-units")||path.startsWith("/api/v1/storage-locations")){
+            if(path.endsWith("/retrieve")){access.require("OPERATE");return;}
+            requireAny("storage");return;
+        }
         if(path.startsWith("/api/v1/styles")){
             boolean creator=access.role().equals("STYLE_CONFIGURATOR")||(!has("styles")&&has("newstyle"));
             if(creator){
@@ -83,9 +86,6 @@ public class ModuleAccessService {
         // A module checkbox must not accidentally unlock operational APIs on PC.
         if(!Set.of("NW","ADMIN_IT").contains(access.role()))throw new AccessDeniedException("This endpoint is outside the granted desktop modules");
         access.require(ApiAccessConfiguration.permission(path,method));
-    }
-    public boolean storageStationChoices() {
-        return Set.of("PC", "PAD").contains(access.clientType()) && has("storage");
     }
     public static boolean lotManagementPath(String path){
         return path.matches("/api/v1/lots(?:/[^/]+(?:/(?:timeline|cancel|trolley))?)?")

@@ -67,10 +67,6 @@ public class ConfigurationService {
         if(Boolean.TRUE.equals(row.get("active")))throw new BusinessRuleException("NFC_ALREADY_ASSIGNED","Unassign the NFC tag before assigning it to another asset");
         nfc.assign(tag,type,asset,actor,"Configuration saved");
     }
-    public void storageNumber(UUID existing,String code){
-        jdbc.queryForList("select pg_advisory_xact_lock(hashtextextended(?::text,1))",code.trim().toUpperCase(Locale.ROOT));
-        if(jdbc.queryForObject("select count(*) from storage_areas where active and upper(code)=upper(?) and id<>?",Integer.class,code.trim(),existing==null?new UUID(0,0):existing)>0)throw new BusinessRuleException("STORAGE_NUMBER_EXISTS","Storage number already exists");
-    }
     public String registeredUid(String uid,UUID tagId){
         if(tagId==null){if(uid==null||uid.isBlank())throw new IllegalArgumentException("Select a registered NFC tag");return uid.trim().toUpperCase(Locale.ROOT);}
         String registered=jdbc.queryForObject("select uid from nfc_tags where id=? and status='ACTIVE'",String.class,tagId);
