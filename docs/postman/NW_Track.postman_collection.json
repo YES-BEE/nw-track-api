@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "157 normal requests in 22 folders. Collections return {items,page,size,totalElements}; use search/page/size. New users must change the initial password within seven days. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "165 normal requests in 24 folders. Collections return {items,page,size,totalElements}; use search/page/size. New users must change the initial password within seven days. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,6 +15,51 @@
                             ]
              },
     "item":  [
+                 {
+                     "name":"Station display overview and queues",
+                     "item":[
+                         {
+                             "name":"Station overview, quantities and attention alerts",
+                             "request":{
+                                 "method":"GET","header":[],
+                                 "url":{"raw":"{{baseUrl}}/api/v1/displays/stations/{{stationId}}/overview","host":["{{baseUrl}}"],"path":["api","v1","displays","stations","{{stationId}}","overview"],"query":[{"key":"styleId","value":"{{styleId}}","disabled":true}]},
+                                 "description":"Top summary, capped delay alerts and the first four lots of each queue from one snapshot. Enable styleId to filter all sections. See ../STATION_DISPLAY.md for quantity, skip and unknown-quantity rules."
+                             }
+                         },
+                         {
+                             "name":"Station incoming lots",
+                             "request":{
+                                 "method":"GET","header":[],
+                                 "url":{"raw":"{{baseUrl}}/api/v1/displays/stations/{{stationId}}/lots?queue=INCOMING&page=0&size=4","host":["{{baseUrl}}"],"path":["api","v1","displays","stations","{{stationId}}","lots"],"query":[{"key":"queue","value":"INCOMING"},{"key":"page","value":"0"},{"key":"size","value":"4"},{"key":"styleId","value":"{{styleId}}","disabled":true}]},
+                                 "description":"Dispatched toward this Station and awaiting receipt. Counts cover the complete filtered queue."
+                             }
+                         },
+                         {
+                             "name":"Station current work",
+                             "request":{
+                                 "method":"GET","header":[],
+                                 "url":{"raw":"{{baseUrl}}/api/v1/displays/stations/{{stationId}}/lots?queue=CURRENT&page=0&size=4","host":["{{baseUrl}}"],"path":["api","v1","displays","stations","{{stationId}}","lots"],"query":[{"key":"queue","value":"CURRENT"},{"key":"page","value":"0"},{"key":"size","value":"4"},{"key":"styleId","value":"{{styleId}}","disabled":true}]},
+                                 "description":"Unfinished received work, including waiting, running, paused, blocked and stored lots. Storage Unit location is independent of Station association."
+                             }
+                         },
+                         {
+                             "name":"Station ready to dispatch",
+                             "request":{
+                                 "method":"GET","header":[],
+                                 "url":{"raw":"{{baseUrl}}/api/v1/displays/stations/{{stationId}}/lots?queue=READY_TO_DISPATCH&page=0&size=4","host":["{{baseUrl}}"],"path":["api","v1","displays","stations","{{stationId}}","lots"],"query":[{"key":"queue","value":"READY_TO_DISPATCH"},{"key":"page","value":"0"},{"key":"size","value":"4"},{"key":"styleId","value":"{{styleId}}","disabled":true}]},
+                                 "description":"Resolved Station work awaiting onward dispatch. stationOutcome distinguishes completed from skipped production."
+                             }
+                         },
+                         {
+                             "name":"Station delayed lots drill-down",
+                             "request":{
+                                 "method":"GET","header":[],
+                                 "url":{"raw":"{{baseUrl}}/api/v1/displays/stations/{{stationId}}/lots?queue=CURRENT&delayed=true&page=0&size=4","host":["{{baseUrl}}"],"path":["api","v1","displays","stations","{{stationId}}","lots"],"query":[{"key":"queue","value":"CURRENT"},{"key":"delayed","value":"true"},{"key":"page","value":"0"},{"key":"size","value":"4"},{"key":"styleId","value":"{{styleId}}","disabled":true}]},
+                                 "description":"Complete paginated attention list ordered by processing delay. Paused/blocked time is excluded from active duration; unknown targets do not create alerts."
+                             }
+                         }
+                     ]
+                 },
                  {
                      "name":"21 Factory dashboard displays",
                      "item":[

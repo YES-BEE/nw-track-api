@@ -95,6 +95,210 @@ class PostgresWorkflowIntegrationTest {
     private record BackendFixture(UUID actor, UUID station, UUID process, UUID secondProcess,
                                   UUID style, UUID lot, UUID visit, UUID execution, UUID trolley, String tag) {}
 
+    @Test void givenStationLotsWhenReadingDisplayThenQueuesAndQuantitiesFollowStationWork() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        String base = "/api/v1/displays/stations/" + f.station();
+        String filter = "&styleId=" + f.style();
+        Reply incomingReply = call("GET", base + "/lots?queue=INCOMING&size=1" + filter, null, admin);
+        assertThat(incomingReply.status()).as(incomingReply.body().toString()).isEqualTo(200);
+        JsonNode incoming = incomingReply.body();
+        assertThat(incoming.path("totalElements").asInt()).isEqualTo(1);
+        assertThat(incoming.path("items").get(0).path("lotId").asText()).isEqualTo(f.lot().toString());
+        assertThat(call("GET", base + "/lots?queue=CURRENT" + filter, null, admin).body().path("totalElements").asInt()).isZero();
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        assertThat(call("GET", base + "/lots?queue=INCOMING" + filter, null, admin).body().path("totalElements").asInt()).isZero();
+        assertThat(call("GET", base + "/lots?queue=CURRENT" + filter, null, admin).body().path("totalElements").asInt()).isEqualTo(1);
+        UUID cancelled = production.createLot(f.style(), 30, f.actor());
+        jdbc.update("update lots set status='CANCELLED' where id=?", cancelled);
+        production.createLot(f.style(), null, f.actor());
+        Reply overview = call("GET", base + "/overview?styleId=" + f.style(), null, admin);
+        assertThat(overview.status()).as(overview.body().toString()).isEqualTo(200);
+        assertThat(overview.body().path("summary").path("targetQuantity").asLong()).isEqualTo(10);
+        assertThat(overview.body().path("summary").path("pendingQuantity").asLong()).isEqualTo(10);
+        assertThat(overview.body().path("summary").path("unknownQuantityLotCount").asInt()).isEqualTo(1);
+        jdbc.update("update process_executions set status='COMPLETED',started_at=now()-interval '5 minutes',completed_at=now() where station_visit_id=?", f.visit());
+        jdbc.update("update lots set status='READY_FOR_DISPATCH' where id=?", f.lot());
+        jdbc.update("update station_visits set status='READY_FOR_DISPATCH' where id=?", f.visit());
+        JsonNode completed = call("GET", base + "/overview?styleId=" + f.style(), null, admin).body();
+        assertThat(completed.path("summary").path("completedQuantity").asLong()).isEqualTo(10);
+        assertThat(completed.path("summary").path("pendingQuantity").asLong()).isZero();
+        assertThat(completed.path("queues").path("readyToDispatch").path("totalElements").asInt()).isEqualTo(1);
+        jdbc.update("update process_executions set status='SKIPPED',reason='Operator skip' where id=?", f.execution());
+        JsonNode skipped = call("GET", base + "/overview?styleId=" + f.style(), null, admin).body().path("summary");
+        assertThat(skipped.path("completedQuantity").asLong()).isZero();
+        assertThat(skipped.path("skippedQuantity").asLong()).isEqualTo(10);
+        assertThat(skipped.path("pendingQuantity").asLong()).isZero();
+        assertThat(call("GET", base + "/lots?queue=CURRENT&page=1&size=1" + filter, null, admin).body().path("items").size()).isZero();
+        for (String invalid : List.of("queue=BAD", "queue=CURRENT&page=-1", "queue=CURRENT&size=101")) {
+            assertThat(call("GET", base + "/lots?" + invalid, null, admin).status()).isEqualTo(400);
+        }
+    }
+
+    @Test void givenCompletedStationWorkWhenDispatchedOnwardThenCreditRemainsAndOldQueueIsEmpty() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        UUID nextStation = UUID.randomUUID(), nextProcess = UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?)", nextStation, "NEXT-" + nextStation, "Next Station");
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?)", nextProcess, "NEXT-P-" + nextProcess, "Next work", nextStation);
+        UUID style = production.createConfiguredStyle("MULTI-" + UUID.randomUUID(), "Multiple Stations", f.actor(), List.of(f.process(), f.secondProcess(), nextProcess));
+        production.release(style);
+        UUID lot = production.createLot(style, 25, f.actor());
+        UUID visit = jdbc.queryForObject("select id from station_visits where lot_id=? and station_id=?", UUID.class, lot, f.station());
+        List<UUID> executions = jdbc.queryForList("select id from process_executions where station_visit_id=? order by sequence_no", UUID.class, visit);
+        operations.linkTrolley(lot, givenTrolley(), f.actor());
+        operations.dispatch(lot, f.actor());
+        placements.receiveAndPlace(visit, f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, executions.getFirst(), null));
+        for (UUID execution : executions) {
+            operations.transition(execution, "IN_PROGRESS", null, f.actor(), false);
+            operations.transition(execution, "COMPLETED", null, f.actor(), false);
+        }
+        String path = "/api/v1/displays/stations/" + f.station() + "/overview?styleId=" + style;
+        JsonNode ready = call("GET", path, null, admin).body();
+        assertThat(ready.path("summary").path("completedQuantity").asLong()).isEqualTo(25);
+        assertThat(ready.path("queues").path("readyToDispatch").path("items").get(0).path("nextStation").path("id").asText()).isEqualTo(nextStation.toString());
+        operations.linkTrolley(lot, givenTrolley(), f.actor());
+        operations.dispatch(lot, f.actor());
+        JsonNode after = call("GET", path, null, admin).body();
+        assertThat(after.path("summary").path("completedQuantity").asLong()).isEqualTo(25);
+        assertThat(after.path("queues").path("readyToDispatch").path("totalElements").asInt()).isZero();
+        JsonNode next = call("GET", "/api/v1/displays/stations/" + nextStation + "/lots?queue=INCOMING&styleId=" + style, null, admin).body();
+        assertThat(next.path("totalElements").asInt()).isEqualTo(1);
+        assertThat(next.path("items").get(0).path("previousStation").path("id").asText()).isEqualTo(f.station().toString());
+        assertThat(call("GET", "/api/v1/displays/stations/" + f.station(), null, admin).status()).isEqualTo(200);
+    }
+
+    @Test void givenRouteRevisionsWhenReadingStationTotalsThenSupersededWorkDoesNotDuplicateOrBecomeSkipped() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        operations.transition(f.execution(), "IN_PROGRESS", null, f.actor(), false);
+        operations.transition(f.execution(), "COMPLETED", null, f.actor(), false);
+        revisions.revise(f.style(), null, List.of(f.process(), f.secondProcess()), null,
+                "Keep unfinished work", StyleRevisionService.Scope.ALL_IN_PROGRESS, f.actor(), "NW");
+        Reply reply = call("GET", "/api/v1/displays/stations/" + f.station() + "/overview?styleId=" + f.style(), null, admin);
+        assertThat(reply.status()).as(reply.body().toString()).isEqualTo(200);
+        JsonNode summary = reply.body().path("summary");
+        assertThat(summary.path("targetQuantity").asLong()).isEqualTo(10);
+        assertThat(summary.path("pendingQuantity").asLong()).isEqualTo(10);
+        assertThat(summary.path("skippedQuantity").asLong()).isZero();
+        assertThat(reply.body().path("queues").path("current").path("totalElements").asInt()).isEqualTo(1);
+        assertThat(reply.body().path("queues").path("current").path("items").get(0).path("process").path("processId").asText()).isEqualTo(f.secondProcess().toString());
+    }
+
+    @Test void givenManyDelayedLotsWhenPagingThenAlertsAreCappedAndAllCountsRemainUnpaged() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        for (int i = 0; i < 11; i++) production.createLot(f.style(), 10, f.actor());
+        jdbc.update("update station_visits set status='RECEIVED',received_at=now()-interval '2 hours' where lot_id in(select id from lots where style_id=?)", f.style());
+        jdbc.update("update lots set status='IN_PROCESS',current_location_type='PROCESS_AREA',current_location_id=? where style_id=?", f.station(), f.style());
+        jdbc.update("update process_executions set status='IN_PROGRESS',started_at=now()-interval '30 minutes',planned_duration_seconds=600 where sequence_no=1 and station_visit_id in(select sv.id from station_visits sv join lots l on l.id=sv.lot_id where l.style_id=?)", f.style());
+        String base = "/api/v1/displays/stations/" + f.station();
+        Reply overview = call("GET", base + "/overview?styleId=" + f.style(), null, admin);
+        assertThat(overview.status()).as(overview.body().toString()).isEqualTo(200);
+        assertThat(overview.body().path("summary").path("targetQuantity").asLong()).isEqualTo(120);
+        assertThat(overview.body().path("summary").path("inProcessLotCount").asInt()).isEqualTo(12);
+        assertThat(overview.body().path("alerts").path("delayedLotCount").asInt()).isEqualTo(12);
+        assertThat(overview.body().path("alerts").path("delayedLots").size()).isEqualTo(10);
+        assertThat(overview.body().path("alerts").path("truncated").asBoolean()).isTrue();
+        assertThat(overview.body().path("queues").path("current").path("items").size()).isEqualTo(4);
+        Set<String> ids = new HashSet<>();
+        for (int page = 0; page < 3; page++) {
+            JsonNode response = call("GET", base + "/lots?queue=CURRENT&delayed=true&size=4&page=" + page + "&styleId=" + f.style(), null, admin).body();
+            assertThat(response.path("totalElements").asInt()).isEqualTo(12);
+            for (JsonNode item : response.path("items")) assertThat(ids.add(item.path("lotId").asText())).isTrue();
+        }
+        assertThat(ids).hasSize(12);
+        assertThat(call("GET", base + "/lots?queue=CURRENT&search=%25", null, admin).body().path("totalElements").asInt()).isZero();
+        assertThat(call("GET", base + "/overview?styleId=" + UUID.randomUUID(), null, admin).status()).isEqualTo(404);
+    }
+
+    @Test void givenRestrictedReaderWhenReadingStationDisplayThenCardsTotalsAndAlertsRespectAccess() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture own = givenDispatchedLot("PROCESS"), other = givenDispatchedLot("PROCESS");
+        UUID user = givenAssignedRecipient(own, admin);
+        String username = jdbc.queryForObject("select username from users where id=?", String.class, user);
+        String reader = login(username, "PAD");
+        String base = "/api/v1/displays/stations/";
+        assertThat(call("GET", base + own.station() + "/overview", null, reader).status()).isEqualTo(200);
+        assertThat(call("GET", base + other.station() + "/overview", null, reader).status()).isEqualTo(403);
+        assertThat(call("GET", base + other.station() + "/lots?queue=INCOMING", null, reader).status()).isEqualTo(403);
+        assertThat(call("GET", base + own.station() + "/overview?styleId=" + other.style(), null, reader).status()).isEqualTo(404);
+        assertThat(call("GET", base + own.station() + "/overview", null, null).status()).isEqualTo(401);
+    }
+
+    @Test void givenProcessTargetsWhenConfigurationChangesThenNewExecutionsSnapshotNewTargetOnly() {
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        assertThat(jdbc.queryForObject("select planned_duration_seconds from process_executions where id=?", Integer.class, f.execution())).isNull();
+        jdbc.update("update processes set target_duration_seconds=900 where id=?", f.process());
+        UUID lot = production.createLot(f.style(), 10, f.actor());
+        Integer target = jdbc.queryForObject("select pe.planned_duration_seconds from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? and pe.process_id=?", Integer.class, lot, f.process());
+        assertThat(target).isEqualTo(900);
+        jdbc.update("update processes set target_duration_seconds=1800 where id=?", f.process());
+        assertThat(jdbc.queryForObject("select planned_duration_seconds from process_executions where id=?", Integer.class, f.execution())).isNull();
+        assertThat(jdbc.queryForObject("select pe.planned_duration_seconds from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? and pe.process_id=?", Integer.class, lot, f.process())).isEqualTo(900);
+    }
+
+    @Test void givenPauseBlockAndResumeHistoryWhenShowingProgressThenOnlyRunningIntervalsAccumulate() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("DEVICES");
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        OffsetDateTime start = jdbc.queryForObject("select now()-interval '70 minutes'", OffsetDateTime.class);
+        jdbc.update("update process_executions set status='IN_PROGRESS',started_at=?,planned_duration_seconds=1200 where id=?", start, f.execution());
+        String[] states = {"PAUSED", "IN_PROGRESS", "BLOCKED", "PENDING", "IN_PROGRESS"};
+        int[] minutes = {10, 30, 40, 60, 65};
+        for (int i = 0; i < states.length; i++) {
+            jdbc.update("insert into process_state_events(process_execution_id,to_status,occurred_at) values (?,?,?)", f.execution(), states[i], start.plusMinutes(minutes[i]));
+        }
+        UUID machine = UUID.randomUUID();
+        jdbc.update("insert into machines(id,station_id,process_id,name,machine_type) values (?,?,?,'WASH-01','WASH')", machine, f.station(), f.process());
+        jdbc.update("insert into process_machine_usage(process_execution_id,machine_id,started_by) values (?,?,?)", f.execution(), machine, f.actor());
+        String base = "/api/v1/displays/stations/" + f.station();
+        Reply reply = call("GET", base + "/lots?queue=CURRENT", null, admin);
+        assertThat(reply.status()).as(reply.body().toString()).isEqualTo(200);
+        JsonNode card = reply.body().path("items").get(0);
+        assertThat(card.path("timing").path("activeElapsedSeconds").asLong()).isBetween(1498L, 1502L);
+        assertThat(card.path("timing").path("delaySeconds").asLong()).isBetween(298L, 302L);
+        assertThat(card.path("timing").path("elapsedPlannedPercent").decimalValue()).isBetween(new java.math.BigDecimal("124.8"), new java.math.BigDecimal("125.2"));
+        assertThat(card.path("activeMachines").get(0).path("id").asText()).isEqualTo(machine.toString());
+        jdbc.update("update process_executions set planned_duration_seconds=null where id=?", f.execution());
+        JsonNode untargeted = call("GET", base + "/lots?queue=CURRENT", null, admin).body().path("items").get(0).path("timing");
+        assertThat(untargeted.path("plannedDurationSeconds").isNull()).isTrue();
+        assertThat(untargeted.path("delaySeconds").isNull()).isTrue();
+        assertThat(call("GET", base + "/lots?queue=CURRENT&delayed=true", null, admin).body().path("totalElements").asInt()).isZero();
+    }
+
+    @Test void givenPausedAndStoredLotsWhenReadingDisplayThenTimingLocationAndAlertsAreTruthful() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        jdbc.update("update process_executions set planned_duration_seconds=1200 where id=?", f.execution());
+        placements.receiveAndPlace(f.visit(), f.actor(), new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        jdbc.update("update process_executions set status='PAUSED',started_at=now()-interval '60 minutes' where id=?", f.execution());
+        jdbc.update("insert into process_state_events(process_execution_id,from_status,to_status,occurred_at) values (?,'IN_PROGRESS','PAUSED',now()-interval '30 minutes')", f.execution());
+        String base = "/api/v1/displays/stations/" + f.station();
+        Reply display = call("GET", base + "/lots?queue=CURRENT&delayed=true", null, admin);
+        assertThat(display.status()).as(display.body().toString()).isEqualTo(200);
+        JsonNode card = display.body().path("items").get(0);
+        assertThat(card.path("timing").path("activeElapsedSeconds").asLong()).isBetween(1798L, 1802L);
+        assertThat(card.path("timing").path("delaySeconds").asLong()).isBetween(598L, 602L);
+        assertThat(card.path("workStatus").asText()).isEqualTo("PAUSED");
+        assertThat(card.path("etaAt").isNull()).isTrue();
+        JsonNode overview = call("GET", base + "/overview", null, admin).body();
+        assertThat(overview.path("alerts").path("delayedLotCount").asInt()).isEqualTo(1);
+        assertThat(overview.path("alerts").path("delayedLots").get(0).path("lotId").asText()).isEqualTo(f.lot().toString());
+        UUID unit = UUID.randomUUID();
+        jdbc.update("insert into storage_locations(id,code,name,active) values (?,?,?,false)", unit, "SU-" + unit, "Test storage");
+        jdbc.update("update lots set status='IN_STORAGE',current_location_type='STORAGE',current_location_id=? where id=?", unit, f.lot());
+        JsonNode stored = call("GET", base + "/lots?queue=CURRENT", null, admin).body().path("items").get(0);
+        assertThat(stored.path("workStatus").asText()).isEqualTo("STORED");
+        assertThat(stored.path("location").path("code").asText()).isEqualTo("SU-" + unit);
+        assertThat(stored.path("location").path("type").asText()).isEqualTo("STORAGE");
+        jdbc.update("update process_executions set status='COMPLETED',completed_at=now() where station_visit_id=?", f.visit());
+        JsonNode readyStored = call("GET", base + "/lots?queue=READY_TO_DISPATCH", null, admin).body().path("items").get(0);
+        assertThat(readyStored.path("workStatus").asText()).isEqualTo("STORED");
+        assertThat(readyStored.path("stationOutcome").asText()).isEqualTo("COMPLETED");
+    }
+
     private BackendFixture givenDispatchedLot(String mode) {
         String suffix = UUID.randomUUID().toString();
         UUID actor = jdbc.queryForObject("select id from users where username='admin'", UUID.class);
@@ -1604,7 +1808,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("19");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("20");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");

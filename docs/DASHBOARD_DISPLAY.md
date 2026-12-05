@@ -19,6 +19,10 @@ lookups. Dashboard readers can use the view action without Lot Management access
 The existing station-specific display endpoint remains available for other clients;
 it is not the endpoint for this shared factory screen.
 
+The separate three-column Station screen uses the new
+[Station display overview and queue APIs](STATION_DISPLAY.md). Existing factory
+and legacy Station responses remain unchanged.
+
 ## Screenshot coverage
 
 | Screen value | Response field |

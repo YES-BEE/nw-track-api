@@ -7,6 +7,9 @@ For the V12/V13 startup checksum failure and corrected migration layout, see
 
 For the agreed dashboard/display screen fields and refresh contract, see [Dashboard and factory displays](docs/DASHBOARD_DISPLAY.md).
 
+For Station-specific quantity summaries, paginated work queues and delay alerts,
+see [Station displays](docs/STATION_DISPLAY.md).
+
 For the eight streamed XLSX/CSV/PDF reports, required date filters, database-backed catalogue, and export audit history, see [Reports and Analysis API](docs/REPORTS_API.md).
 
 For generated lot numbers, planned lot creation at release, optional quantities,
@@ -158,7 +161,7 @@ Use the returned JWT as `Authorization: Bearer <token>`.
 - Back up the named PostgreSQL volume/database externally to meet the selected five-minute RPO; a single physical server alone cannot provide that RPO after server loss.
 ## Frontend integration handoff
 
-Import the collection and LAN environment from [docs/postman](docs/postman/README.md). It includes 157 requests in 22 use-case folders. The [v21 role/module contract](docs/ROLE_MODULES_V21.md) documents custom roles, independent screen grants, Style Configurator ownership and migration. Process-only assignments, NFC modes and final QC remain documented in the [configuration design](docs/CONFIGURATION_V8_DESIGN.md).
+Import the collection and LAN environment from [docs/postman](docs/postman/README.md). It includes 165 requests in 24 use-case folders. The [v21 role/module contract](docs/ROLE_MODULES_V21.md) documents custom roles, independent screen grants, Style Configurator ownership and migration. Process-only assignments, NFC modes and final QC remain documented in the [configuration design](docs/CONFIGURATION_V8_DESIGN.md).
 
 ## API documentation
 
