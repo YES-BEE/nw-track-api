@@ -1,5 +1,8 @@
 # NW Track API
 
+For the V12/V13 startup checksum failure and corrected migration layout, see
+[migration compatibility](docs/MIGRATION_COMPATIBILITY.md) before deploying the updated image.
+
 For the agreed dashboard/display screen fields and refresh contract, see [Dashboard and factory displays](docs/DASHBOARD_DISPLAY.md).
 
 For the eight streamed XLSX/CSV/PDF reports, required date filters, database-backed catalogue, and export audit history, see [Reports and Analysis API](docs/REPORTS_API.md).

@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.*;
 import com.yesbee.nwtrack.shared.ApiPage;
 import com.yesbee.nwtrack.shared.Pages;
+import com.yesbee.nwtrack.shared.LotStatusFilter;
+import org.springframework.util.MultiValueMap;
 import com.yesbee.nwtrack.auth.AccessPolicy;
 
 @RestController @RequestMapping("/api/v1") @Tag(name="Styles and Lots")
@@ -24,7 +26,7 @@ public class ProductionController {
         if(access.ownStylesOnly()&&(r.processIds()==null||r.processIds().isEmpty()))throw new IllegalArgumentException("New Style requires processIds in the create request");
         validateProcesses(r.processIds());return style(service.createConfiguredStyle(r.styleNumber(),r.description(),actors.id(jwt),r.processIds(),r.lotCount(),r.quantity()));
     }
-    @GetMapping("/styles") public ApiPage<Map<String,Object>> styles(){return Pages.query(jdbc,"select id,style_number,description,status,released_at,created_at,created_by,lot_count,lot_quantity,version from styles s where "+access.stylePredicate("s")+" order by created_at desc,id");}
+    @GetMapping("/styles") public ApiPage<Map<String,Object>> styles(){return Pages.query(jdbc,"select s.id,s.style_number,s.description,s.status,s.released_at,s.created_at,s.created_by,s.lot_count,s.lot_quantity,s.version,coalesce((select sum(l.quantity) from lots l where l.style_id=s.id),0)::bigint total_quantity from styles s where "+access.stylePredicate("s")+" order by s.created_at desc,s.id");}
     @GetMapping("/styles/{id}") public Map<String,Object> style(@PathVariable UUID id){return jdbc.queryForMap("""
         select s.id,s.style_number,s.description,s.status,s.released_at,s.created_at,s.created_by,
          s.lot_count,s.lot_quantity,s.version,
@@ -44,8 +46,20 @@ public class ProductionController {
     @PostMapping("/styles/{id}/revisions/in-progress") @PreAuthorize("isAuthenticated()") public StyleRevisionService.RevisionResult reviseInProgress(@PathVariable UUID id,@Valid @RequestBody StyleRevisionCommand r,@AuthenticationPrincipal Jwt jwt){validateProcesses(r.processIds());return revisions.revise(id,r.description(),r.processIds(),r.quantity(),r.reason(),StyleRevisionService.Scope.ALL_IN_PROGRESS,actors.id(jwt),jwt.getClaimAsStringList("roles").getFirst());}
     @GetMapping("/styles/{id}/revisions") public ApiPage<Map<String,Object>> revisions(@PathVariable UUID id){return Pages.query(jdbc,"select id,revision_no,actor_id,actor_role,reason,affected_lot_count,created_at from style_revisions where style_id=? order by revision_no",id);}
     @PostMapping("/styles/{id}/lots") @PreAuthorize("isAuthenticated()") public Map<String,Object> createLot(@PathVariable UUID id,@Valid @RequestBody LotCommand r,@AuthenticationPrincipal Jwt jwt){var ids=service.createLots(id,r.lotCount()==null?1:r.lotCount(),r.quantity(),actors.id(jwt));return Map.of("createdCount",ids.size(),"items",ids.stream().map(this::lot).toList());}
-    @GetMapping("/styles/{id}/lots") public ApiPage<Map<String,Object>> lots(@PathVariable UUID id){return Pages.query(jdbc,LOT_SELECT+" where l.style_id=? and "+access.lotPredicate("l.id")+" order by l.created_at,l.id",id);}
-    @GetMapping("/lots") public ApiPage<Map<String,Object>> allLots(){return Pages.query(jdbc,LOT_SELECT+" where "+access.lotPredicate("l.id")+" order by l.created_at,l.id");}
+    @GetMapping("/styles/{id}/lots") public ApiPage<Map<String,Object>> lots(@PathVariable UUID id,@RequestParam MultiValueMap<String,String> parameters){
+        return filteredLots(id,parameters.get("status"));
+    }
+    @GetMapping("/lots") public ApiPage<Map<String,Object>> allLots(@RequestParam MultiValueMap<String,String> parameters){
+        return filteredLots(null,parameters.get("status"));
+    }
+    private ApiPage<Map<String,Object>> filteredLots(UUID styleId,List<String> statuses){
+        LotStatusFilter filter=LotStatusFilter.parse(statuses);
+        List<Object> args=new ArrayList<>();
+        if(styleId!=null)args.add(styleId);
+        args.addAll(filter.values());
+        return Pages.query(jdbc,LOT_SELECT+" where "+(styleId==null?"":"l.style_id=? and ")
+                +access.lotPredicate("l.id")+" and "+filter.predicate("l.status")+" order by l.created_at,l.id",args.toArray());
+    }
     @GetMapping("/lots/{id}") public Map<String,Object> lot(@PathVariable UUID id){return jdbc.queryForMap(LOT_SELECT+" where l.id=?",id);}
     @PutMapping("/lots/{id}") public Map<String,Object> updateLot(@PathVariable UUID id,@Valid @RequestBody LotUpdate r,@AuthenticationPrincipal Jwt jwt){service.updateLotQuantity(id,r.quantity(),r.reason(),actors.id(jwt));return lot(id);}
     @GetMapping("/lots/{id}/timeline") public ApiPage<Map<String,Object>> timeline(@PathVariable UUID id){return Pages.query(jdbc,"select location_type,location_id,actor_id,occurred_at,detail from lot_location_events where lot_id=? order by occurred_at,id",id);}

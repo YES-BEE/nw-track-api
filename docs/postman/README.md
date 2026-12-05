@@ -1,5 +1,25 @@
 # NW Track frontend handoff
 
+## NW PAD additions from the November 27 backend specification
+
+- [Notification payloads](../NOTIFICATION_PAYLOAD.md): scoped execution lists,
+  current/next process metadata, active machine and live storage labels. Existing
+  events and station-wide recipient selection are retained.
+- [Exact status filters](../LOT_STATUS_FILTERS.md): use `status` on lot and
+  notification collections, before pagination, instead of generic text search.
+- [Trolley replacement and Start](../TROLLEY_REASSIGNMENT.md): replace an owned SC
+  trolley before first acceptance without dispatching again; retrieve stored work
+  before Start and refresh location/trolley availability afterward.
+- GET `/api/v1/styles` includes `total_quantity`, the sum of current lot quantities
+  (zero when none are specified), distinct from configured `lot_quantity`.
+- Roles with the `storage` module may GET `/api/v1/stations` on PC or PAD without
+  process assignments. Use `active` to select stations for new associations.
+  Station details, edits and operations retain existing authorization.
+
+These features use existing tables. The [migration checksum fix](../MIGRATION_COMPATIBILITY.md)
+and deployed V12/V13/V17/V18 scripts remain unchanged. These additions do not
+introduce WORK_READY, cancellation delivery, or notification retry/recovery APIs.
+
 Import `NW_Track.postman_collection.json` and `NW_Track_LAN.postman_environment.json` into Postman. Select the LAN environment. Set `baseUrl` to `http://<server-Wi-Fi-IP>` (no trailing slash), `username`, and `password`. Credentials and token values are deliberately blank in the exported environment. Use the same Wi-Fi; no certificates are needed in HTTP mode.
 
 ## Open requests as normal Postman tabs
