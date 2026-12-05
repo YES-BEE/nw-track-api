@@ -1524,6 +1524,34 @@ class PostgresWorkflowIntegrationTest {
         }
     }
 
+    @Test void upgradesStationHistoryWithoutChangingAppliedMigrations() throws Exception {
+        Path historical=Files.createTempDirectory("nwtrack-station-history-");
+        try {
+            try(var files=Files.list(Path.of("src/main/resources/db/migration"))) {
+                for(Path file:files.filter(path->path.getFileName().toString().matches("V([1-9]|10|11|14)__.*\\.sql")).toList()) Files.copy(file,historical.resolve(file.getFileName()));
+            }
+            try(var files=Files.list(Path.of("src/main/resources/db/legacy-station-history"))) {
+                for(Path file:files.toList()) Files.copy(file,historical.resolve(file.getFileName()));
+            }
+            String schema="station_history_"+UUID.randomUUID().toString().replace("-","");
+            var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+            Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).locations("filesystem:"+historical.toAbsolutePath()).target("16").load().migrate();
+            var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+            var before=old.queryForList("select version,description,script,checksum from flyway_schema_history where version::integer<=16 order by installed_rank");
+            old.update("update report_categories set display_name='Existing factory report' where report_key='style-lot-production'");
+            var flyway=Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load();
+            com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy.migrate(flyway);
+            assertThat(old.queryForList("select version,description,script,checksum from flyway_schema_history where version::integer<=16 order by installed_rank")).isEqualTo(before);
+            assertThat(old.queryForObject("select display_name from report_categories where report_key='style-lot-production'",String.class)).isEqualTo("Existing factory report");
+            assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('17','18') and success",Integer.class)).isEqualTo(2);
+            com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy.migrate(flyway);
+            assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('17','18')",Integer.class)).isEqualTo(2);
+        } finally {
+            try(var files=Files.list(historical)) { for(Path file:files.toList()) Files.delete(file); }
+            Files.delete(historical);
+        }
+    }
+
     @Test void preservesDeployedReportHistoryWhenApplyingForwardPadAndTagGrants(){
         String schema="station_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var source=new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());

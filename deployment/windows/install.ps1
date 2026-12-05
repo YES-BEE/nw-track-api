@@ -3,15 +3,16 @@ param(
     [string]$Action = "start",
     [string]$BindAddress,
     [string]$AllowedSubnet,
-    [string]$ExternalAllowedIps,
     [switch]$EnableHttps,
     [ValidateSet('true','false')][string]$TailscaleEnabled,
+    [switch]$TailscaleUserSetup,
+    [switch]$TailscaleUserFinalize,
+    [switch]$TailscalePrepared,
     [ValidateRange(1,720)][int]$SinceHours = 24,
     [string]$BackupDirectory
 )
 
 $ErrorActionPreference = "Stop"
-$externalIpsSpecified = $PSBoundParameters.ContainsKey('ExternalAllowedIps')
 $projectDirectory = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $environmentFile = Join-Path $projectDirectory ".env"
 $runtimeDirectory = Join-Path $projectDirectory "deployment\runtime"
@@ -75,10 +76,19 @@ function Initialize-Tailscale {
     if (-not $status -or $status.BackendState -ne 'Running') {
         Write-Host 'Sign in to Tailscale when prompted. Use the same Tailscale network on your phone.' -ForegroundColor Yellow
         & $script:tailscaleExe up
-        if ($LASTEXITCODE -ne 0) { throw 'Tailscale sign-in did not complete. Rerun install.cmd start after signing in.' }
-        $status = (& $script:tailscaleExe status --json | Out-String | ConvertFrom-Json)
+        if ($LASTEXITCODE -ne 0) { throw 'Tailscale could not connect from the installer session. If the preceding error says 401 or Tailscale is already in use, enable Preferences > Run unattended in the signed-in user''s Tailscale tray app, then rerun install.cmd start -TailscaleEnabled true. Otherwise check the error above and sign in again if needed.' }
     }
-    if ($status.BackendState -ne 'Running' -or -not $status.Self.DNSName) { throw 'Tailscale is not connected or has no DNS name. Complete sign-in and rerun install.cmd start.' }
+    # A successful `tailscale up` can precede the Windows client obtaining its network map.
+    $deadline = (Get-Date).AddSeconds(20)
+    do {
+        try { $status = (& $script:tailscaleExe status --json | Out-String | ConvertFrom-Json) } catch { $status = $null }
+        if ($status -and $status.BackendState -eq 'Running' -and $status.Self.DNSName) { break }
+        if ((Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+    } while ((Get-Date) -lt $deadline)
+    if (-not $status -or $status.BackendState -ne 'Running' -or -not $status.Self.DNSName) {
+        $state = if ($status -and $status.BackendState) { $status.BackendState } else { 'unavailable' }
+        throw "Tailscale has not connected (state: $state). Open Tailscale from the Windows Start menu, sign in and turn it on. Keep it running in the system tray, then rerun install.cmd start -TailscaleEnabled true."
+    }
     $name = $status.Self.DNSName.TrimEnd('.')
     if ($name -notmatch '^[a-zA-Z0-9.-]+$') { throw 'Tailscale returned an invalid DNS name.' }
     Set-EnvironmentValue 'TAILSCALE_ORIGIN' "https://${name}:18443"
@@ -143,7 +153,6 @@ function Invoke-Elevated {
     $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-File", ('"' + $PSCommandPath + '"'), "-Action", $Action)
     if ($BindAddress) { $arguments += @("-BindAddress", $BindAddress) }
     if ($AllowedSubnet) { $arguments += @("-AllowedSubnet", $AllowedSubnet) }
-    if ($externalIpsSpecified) { $arguments += @('-ExternalAllowedIps', ('"' + $ExternalAllowedIps + '"')) }
     if ($EnableHttps) { $arguments += "-EnableHttps" }
     if ($TailscaleEnabled) { $arguments += @('-TailscaleEnabled', $TailscaleEnabled) }
     $process = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList ($arguments -join ' ')
@@ -270,21 +279,11 @@ function Configure-Network {
     $ip = if ($BindAddress) { $BindAddress } else { $wifi.Address.IPAddress }
     if ($EnableHttps) { Reserve-DnsPort $ip }
     $subnet = if ($AllowedSubnet) { $AllowedSubnet } else { Get-NetworkCidr $ip $wifi.Address.PrefixLength }
-    $external = if ($externalIpsSpecified) { $ExternalAllowedIps } else { Get-EnvironmentValue 'EXTERNAL_ALLOWED_IPS' }
-    $externalAddresses = @()
-    if ($external) {
-        foreach ($item in ($external -split ',')) {
-            $address = $null
-            if (-not [Net.IPAddress]::TryParse($item.Trim(), [ref]$address) -or $address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $address.ToString() -eq '0.0.0.0') { throw "Invalid external IPv4 address: $item" }
-            $externalAddresses += $address.ToString()
-        }
-    }
     if ($ip -ne $wifi.Address.IPAddress) { Write-Warning "Configured address $ip differs from detected Wi-Fi address $($wifi.Address.IPAddress)." }
 
     Set-NetConnectionProfile -InterfaceIndex $wifi.Adapter.ifIndex -NetworkCategory Private
     Set-EnvironmentValue "BIND_ADDRESS" $ip
     Set-EnvironmentValue "ALLOWED_SUBNET" $subnet
-    Set-EnvironmentValue "EXTERNAL_ALLOWED_IPS" ($externalAddresses -join ',')
     Set-EnvironmentValue "APP_DOMAIN" $domain
     Set-EnvironmentValue "HTTPS_ENABLED" ($EnableHttps.IsPresent.ToString().ToLowerInvariant())
 
@@ -297,14 +296,6 @@ function Configure-Network {
     New-NetFirewallRule -DisplayName "NW Track - HTTP" -Description "Allow NW Track HTTP from the factory LAN" `
         -Direction Inbound -Action Allow -Protocol TCP -LocalPort 80 -LocalAddress $ip `
         -RemoteAddress $subnet -InterfaceAlias $wifi.Adapter.Name -Profile Private | Out-Null
-    if ($externalAddresses.Count -gt 0) {
-        $ports = if ($EnableHttps) { @(80,443) } else { @(80) }
-        foreach ($port in $ports) {
-            New-NetFirewallRule -DisplayName "NW Track - External TCP $port" -Description "Allow configured external source IPs" `
-                -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -LocalAddress $ip `
-                -RemoteAddress $externalAddresses -InterfaceAlias $wifi.Adapter.Name -Profile Private | Out-Null
-        }
-    }
     if ($EnableHttps) {
     foreach ($protocol in @("TCP","UDP")) {
         New-NetFirewallRule -DisplayName "NW Track - DNS $protocol" -Description "Resolve $domain on the factory LAN" `
@@ -321,7 +312,7 @@ function Configure-Network {
     Write-Host "Application URL: https://$domain" -ForegroundColor Cyan
     Write-Host "Configure the Wi-Fi router DHCP DNS address as: $ip" -ForegroundColor Yellow
     } else { Write-Host "Application URL: http://$ip" -ForegroundColor Cyan }
-    Write-Host "Run install.cmd start to set up private Tailscale access." -ForegroundColor Yellow
+    Write-Host "Private Tailscale access is controlled by the TailscaleEnabled setting." -ForegroundColor Cyan
 }
 
 function Install-FactoryCa {
@@ -410,6 +401,34 @@ function Enable-LogArchiving {
     Write-Host "To back up the database: deployment\windows\install.cmd backup" -ForegroundColor Cyan
 }
 
+if ($TailscaleUserSetup) {
+    # The signed-in Windows user owns Tailscale. Prepare its gateway before UAC
+    # elevation, which may use a different Windows account.
+    $requested = if ($TailscaleEnabled) { $TailscaleEnabled } else { Get-EnvironmentValue 'TAILSCALE_ENABLED' }
+    if ($Action -eq 'start' -and $requested -eq 'true') {
+        if (-not (Test-Path -LiteralPath $environmentFile)) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'nwtrack.ps1') init
+            if ($LASTEXITCODE -ne 0) { throw 'Could not initialize NW Track configuration before Tailscale setup.' }
+        }
+        Initialize-Tailscale
+    } elseif (($Action -eq 'start' -and $requested -ne 'true') -or $Action -eq 'remove') {
+        Disable-TailscaleGateway
+    }
+    exit 0
+}
+
+if ($TailscaleUserFinalize) {
+    if ($Action -eq 'start' -and (Get-EnvironmentValue 'TAILSCALE_ENABLED') -eq 'true') {
+        $script:tailscaleExe = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+        $health = & curl.exe --silent --fail --noproxy '*' 'http://127.0.0.1:18080/actuator/health'
+        if ($LASTEXITCODE -ne 0 -or $health -notmatch '"status"\s*:\s*"UP"') {
+            throw 'The local NW Track VPN gateway is not healthy. Tailscale Serve was not changed.'
+        }
+        Enable-TailscaleGateway
+    }
+    exit 0
+}
+
 if ($Action -in @("start","configure","remove") -and -not (Test-Administrator)) { Invoke-Elevated }
 
 switch ($Action) {
@@ -419,7 +438,11 @@ switch ($Action) {
         if ($TailscaleEnabled) { Set-EnvironmentValue 'TAILSCALE_ENABLED' $TailscaleEnabled }
         if (-not (Get-EnvironmentValue 'TAILSCALE_ENABLED')) { Set-EnvironmentValue 'TAILSCALE_ENABLED' 'false' }
         $vpnEnabled = (Get-EnvironmentValue 'TAILSCALE_ENABLED') -eq 'true'
-        if ($vpnEnabled) { Initialize-Tailscale } else { Disable-TailscaleGateway }
+        if (-not $TailscalePrepared) {
+            if ($vpnEnabled) { Initialize-Tailscale } else { Disable-TailscaleGateway }
+        } elseif ($vpnEnabled -and -not (Get-EnvironmentValue 'TAILSCALE_ORIGIN')) {
+            throw 'The user-session Tailscale setup did not provide a private URL. Run install.cmd from the Windows account signed in to Tailscale.'
+        }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "nwtrack.ps1") start
         if ($LASTEXITCODE -ne 0) { throw "NW Track startup failed with exit code $LASTEXITCODE." }
         if ($EnableHttps) { Enable-LocalDns; Install-FactoryCa }
@@ -428,7 +451,8 @@ switch ($Action) {
             if ((Get-EnvironmentValue "ICS_DISABLED_BY_NWTRACK") -eq "true") { Restore-InternetConnectionSharing; Set-EnvironmentValue "ICS_DISABLED_BY_NWTRACK" "false" }
         }
         Test-Deployment
-        if ($vpnEnabled) { Enable-TailscaleGateway }
+        if ($vpnEnabled -and -not $TailscalePrepared) { Enable-TailscaleGateway }
+        elseif ($vpnEnabled) { Write-Host 'Close this administrator window when prompted; Tailscale setup will finish in the original window.' -ForegroundColor Yellow }
         Enable-LogArchiving
     }
     "support" {
@@ -446,7 +470,7 @@ switch ($Action) {
     "status" { Show-Status }
     "test" { Test-Deployment }
     "remove" {
-        Disable-TailscaleGateway
+        if (-not $TailscalePrepared) { Disable-TailscaleGateway }
         Restore-ClientDns
         Get-NetFirewallRule -DisplayName "NW Track - *" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
         Set-EnvironmentValue "BIND_ADDRESS" "127.0.0.1"

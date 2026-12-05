@@ -51,10 +51,12 @@ workflow to pass and select its commit-specific tag, or promote the fix to main
 through the normal release process before pulling `latest` again. A dev push alone
 does not replace the main-branch `latest` image.
 
-If the database instead successfully applied the reused PAD/tag V12/V13 files or
-reports/demo V15/V16, it has a different migration history. Capture its history and
-review that lineage before deploying this image; do not overwrite checksums or delete
-history rows to force validation. This fix does not silently rewrite either history.
+Some databases instead applied the PAD/tag V12/V13 files followed by reports/demo
+V15/V16. The application detects the exact historical V12 script and checksum and
+validates this lineage using the historical files in `db/legacy-station-history`.
+Common migrations V17 and V18 then apply normally. Flyway history is not rewritten;
+an unknown or modified migration still fails validation. Fresh databases and databases
+with the reports/demo V12/V13 lineage continue to use `db/migration` unchanged.
 
 ## Regression evidence
 
