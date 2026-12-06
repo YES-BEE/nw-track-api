@@ -78,10 +78,10 @@ class PostgresWorkflowIntegrationTest {
     }
     private String login(String user,String channel)throws Exception{
         String hash=jdbc.queryForObject("select password_hash from users where username=?",String.class,user);
-        String password=passwords.matches("ChangeMe123!",hash)?"ChangeMe123!":"ReadyForWork123!";
+        String password=passwords.matches("1234",hash)?"1234":"5678";
         Reply result=call("POST","/api/v1/auth/login",Map.of("username",user,"password",password,"clientType",channel),null);
         assertThat(result.status()).as(result.body().toString()).isEqualTo(200);String token=result.body().get("accessToken").asText();
-        if(jdbc.queryForObject("select initial_password_expires_at is not null from users where username=?",Boolean.class,user))assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword",password,"newPassword","ReadyForWork123!"),token).status()).isEqualTo(200);
+        if(jdbc.queryForObject("select must_change_password from users where username=?",Boolean.class,user)) { Reply changed=call("POST","/api/v1/auth/change-password",Map.of("currentPassword",password,"newPassword","5678"),token); assertThat(changed.status()).as(changed.body().toString()).isEqualTo(200); token=changed.body().path("authentication").path("accessToken").asText(); }
         return token;
     }
     private BinaryReply download(String path,Object body,String token)throws Exception{
@@ -519,7 +519,7 @@ class PostgresWorkflowIntegrationTest {
     private UUID givenAssignedRecipient(BackendFixture f, String admin) throws Exception {
         String username = "bdd-user-" + UUID.randomUUID();
         Reply reply = call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
-                "initialPassword", "ChangeMe123!", "role", "PROCESS_MANAGER"), admin);
+                "initialPassword", "1234", "role", "PROCESS_MANAGER"), admin);
         assertThat(reply.status()).as(reply.body().toString()).isEqualTo(200);
         UUID user = jdbc.queryForObject("select id from users where username=?", UUID.class, username);
         jdbc.update("insert into user_process_assignments(user_id,process_id,active_on_shift) values (?,?,true)", user, f.process());
@@ -591,9 +591,9 @@ class PostgresWorkflowIntegrationTest {
         assertThat(role.status()).as(role.body().toString()).isEqualTo(200);
         String code = role.body().path("code").asText(), username = "storage-bdd-" + suffix;
         assertThat(call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
-                "initialPassword", "ChangeMe123!", "role", code), admin).status()).isEqualTo(200);
+                "initialPassword", "1234", "role", code), admin).status()).isEqualTo(200);
         Reply initialLogin = call("POST", "/api/v1/auth/login",
-                Map.of("username", username, "password", "ChangeMe123!", "clientType", "PC"), null);
+                Map.of("username", username, "password", "1234", "clientType", "PC"), null);
         assertThat(call("GET", "/api/v1/stations", null, initialLogin.body().path("accessToken").asText()).status()).isEqualTo(403);
         String pc = login(username, "PC"), pad = login(username, "PAD");
         String stationCode = jdbc.queryForObject("select code from stations where id=?", String.class, f.station());
@@ -613,7 +613,7 @@ class PostgresWorkflowIntegrationTest {
         String owner = "bdd-owner-" + UUID.randomUUID(), outsider = "bdd-outsider-" + UUID.randomUUID();
         for (String username : List.of(owner, outsider)) {
             assertThat(call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
-                    "initialPassword", "ChangeMe123!", "role", "STYLE_CONFIGURATOR"), admin).status()).isEqualTo(200);
+                    "initialPassword", "1234", "role", "STYLE_CONFIGURATOR"), admin).status()).isEqualTo(200);
         }
         jdbc.update("update styles set created_by=(select id from users where username=?) where id=?", owner, f.style());
         String pc = login(owner, "PC"), pad = login(owner, "PAD"), other = login(outsider, "PAD");
@@ -870,7 +870,7 @@ class PostgresWorkflowIntegrationTest {
             assertThat(call("POST",base+"invalid",Map.of(),admin).status()).isEqualTo(400);
         }
         String name="filter-reader-"+suffix;
-        assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","ChangeMe123!","role","SUPERVISOR"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","1234","role","SUPERVISOR"),admin).status()).isEqualTo(200);
         String token=login(name,"PC");
         for(String module:List.of("dashboard","reports"))for(String type:List.of("lots","styles","stations","processes")){
             var page=call("POST","/api/v1/"+module+"/filter-options/"+type,Map.of("routeScope","ANY"),token);
@@ -961,10 +961,10 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/displays/lots/"+ids.get(3),null,token).body().get("location_label").asText()).isEqualTo("DASH-T-"+suffix);
         assertThat(call("GET","/api/v1/displays/lots/"+ids.get(1),null,token).body().get("completed_at").isNull()).isFalse();
         String viewer="dashboard-viewer-"+suffix;
-        call("POST","/api/v1/users",Map.of("username",viewer,"displayName",viewer,"initialPassword","ChangeMe123!","role","TOP_MANAGER"),token);
+        call("POST","/api/v1/users",Map.of("username",viewer,"displayName",viewer,"initialPassword","1234","role","TOP_MANAGER"),token);
         assertThat(call("GET","/api/v1/dashboard/lots/"+ids.get(0),null,login(viewer,"PC")).status()).isEqualTo(200);
         String scopedName="scoped-display-"+suffix;
-        assertThat(call("POST","/api/v1/users",Map.of("username",scopedName,"displayName",scopedName,"initialPassword","ChangeMe123!","role","SUPERVISOR"),token).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",Map.of("username",scopedName,"displayName",scopedName,"initialPassword","1234","role","SUPERVISOR"),token).status()).isEqualTo(200);
         String scopedToken=login(scopedName,"PC");
         assertThat(call("GET","/api/v1/displays/lots",null,scopedToken).body().get("totalElements").asInt()).isPositive();
         assertThat(call("GET","/api/v1/dashboard/lots/"+ids.get(0),null,scopedToken).status()).isEqualTo(200);
@@ -1026,7 +1026,7 @@ class PostgresWorkflowIntegrationTest {
         jdbc.update("update lots set status='COMPLETED',completed_at=now() where id=?",untouched);
         assertThat(call("GET","/api/v1/displays/lots/"+untouched,null,admin).body().get("progress_percent").asInt()).isEqualTo(100);
         String scopedName="progress-reader-"+suffix;
-        assertThat(call("POST","/api/v1/users",Map.of("username",scopedName,"displayName",scopedName,"initialPassword","ChangeMe123!","role","SUPERVISOR"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",Map.of("username",scopedName,"displayName",scopedName,"initialPassword","1234","role","SUPERVISOR"),admin).status()).isEqualTo(200);
         String scoped=login(scopedName,"PC");
         var styleReport=call("GET","/api/v1/reports/style-progress",null,scoped);
         assertThat(styleReport.status()).isEqualTo(200);
@@ -1046,7 +1046,7 @@ class PostgresWorkflowIntegrationTest {
         var role=call("POST","/api/v1/access-roles",Map.of("name","Trend reader "+suffix,"modules",List.of("dashboard")),admin);
         assertThat(role.status()).as(role.body().toString()).isEqualTo(200);
         String code=role.body().get("code").asText(),name="trend-reader-"+suffix;
-        var user=call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","ChangeMe123!","role",code,"processAssignments",List.of(Map.of("processId",process,"activeOnShift",true))),admin);
+        var user=call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","1234","role",code,"processAssignments",List.of(Map.of("processId",process,"activeOnShift",true))),admin);
         assertThat(user.status()).as(user.body().toString()).isEqualTo(200);
         try {
             String token=login(name,"PC");
@@ -1094,7 +1094,7 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void userStatusIsManagedThroughCreateAndUpdateOnly()throws Exception{
         String admin=login("admin","PC"),name="status-"+UUID.randomUUID();
-        Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","Status test","initialPassword","ChangeMe123!","role","PRODUCTION_MANAGER"),admin);
+        Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","Status test","initialPassword","1234","role","PRODUCTION_MANAGER"),admin);
         assertThat(created.status()).isEqualTo(200);
         assertThat(created.body().get("status").asText()).isEqualTo("ACTIVE");
         String path="/api/v1/users/"+created.body().get("id").asText();
@@ -1112,37 +1112,42 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("PATCH",path+"/status",Map.of("enabled",false),admin).status()).isEqualTo(404);
     }
 
-    @Test void pendingAccountsExpireAndUsernameCanBeRecreatedWithoutReusingOldTokens()throws Exception{
-        String admin=login("admin","PC"),name="expiry-"+UUID.randomUUID();
-        var command=new HashMap<String,Object>(Map.of("username",name,"displayName","Expiry test","initialPassword","ChangeMe123!","role","PRODUCTION_MANAGER","status","INACTIVE"));
-        Reply created=call("POST","/api/v1/users",command,admin);
+    @Test void givenPinAccountsWhenChangingAndResettingThenSessionsRotateAndAccountsNeverExpire() throws Exception {
+        String admin=login("admin","PC"),name="pin-"+UUID.randomUUID();
+        Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","PIN user","initialPassword","0123","role","PRODUCTION_MANAGER"),admin);
         assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
-        UUID id=UUID.fromString(created.body().get("id").asText());
-        assertThat(created.body().get("enabled").asBoolean()).isFalse();
-        assertThat(created.body().get("status").asText()).isEqualTo("INACTIVE");
-        assertThat(jdbc.queryForObject("select initial_password_expires_at-created_at=interval '7 days' from users where id=?",Boolean.class,id)).isTrue();
-        assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","ChangeMe123!","clientType","PC"),null).status()).isEqualTo(401);
-        assertThat(call("PUT","/api/v1/users/"+id,Map.of("username",name,"displayName","Active now","role","PRODUCTION_MANAGER","processAssignments",List.of(),"status","ACTIVE"),admin).body().get("enabled").asBoolean()).isTrue();
-        Reply logged=call("POST","/api/v1/auth/login",Map.of("username",name,"password","ChangeMe123!","clientType","PC"),null);
-        String oldToken=logged.body().get("accessToken").asText();
-        assertThat(call("GET","/api/v1/trolleys",null,oldToken).status()).isEqualTo(403);
-        var deadline=jdbc.queryForObject("select initial_password_expires_at from users where id=?",OffsetDateTime.class,id);
-        assertThat(call("PUT","/api/v1/users/"+id+"/password",Map.of("temporaryPassword","AnotherTemp123!"),admin).status()).isEqualTo(200);
-        assertThat(jdbc.queryForObject("select initial_password_expires_at from users where id=?",OffsetDateTime.class,id)).isEqualTo(deadline);
-        jdbc.update("update users set initial_password_expires_at=now()-interval '1 second' where id=?",id);
-        assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","AnotherTemp123!","clientType","PC"),null).status()).isEqualTo(401);
-        assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword","AnotherTemp123!","newPassword","ReadyForWork123!"),oldToken).status()).isEqualTo(403);
-        command.put("status","ACTIVE");
-        Reply recreated=call("POST","/api/v1/users",command,admin);
-        assertThat(recreated.status()).as(recreated.body().toString()).isEqualTo(200);
-        assertThat(recreated.body().get("id").asText()).isNotEqualTo(id.toString());
-        assertThat(call("GET","/api/v1/auth/me",null,oldToken).status()).isEqualTo(403);
-        String token=login(name,"PC");
-        assertThat(call("PUT","/api/v1/users/"+recreated.body().get("id").asText()+"/password",Map.of("temporaryPassword","LaterReset123!"),admin).status()).isEqualTo(200);
-        assertThat(jdbc.queryForObject("select initial_password_expires_at is null from users where username=?",Boolean.class,name)).isTrue();
-        assertThat(call("GET","/api/v1/trolleys",null,token).status()).isEqualTo(200);
+        UUID id=UUID.fromString(created.body().path("id").asText());
+        assertThat(created.body().path("initial_password_expires_at").isNull()).isTrue();
+        String initial=call("POST","/api/v1/auth/login",Map.of("username",name,"password","0123","clientType","PC"),null).body().path("accessToken").asText();
+        for(String path:List.of("/api/v1/trolleys","/api/v1/auth/refresh-tokens"))
+            assertThat(call(path.endsWith("refresh-tokens")?"POST":"GET",path,null,initial).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword","0123","newPassword","0123"),initial).status()).isEqualTo(400);
+        assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword","9999","newPassword","0482"),initial).status()).isEqualTo(401);
+        Reply changed=call("POST","/api/v1/auth/change-password",Map.of("currentPassword","0123","newPassword","0482"),initial);
+        assertThat(changed.status()).as(changed.body().toString()).isEqualTo(200);
+        String active=changed.body().path("authentication").path("accessToken").asText();
+        assertThat(call("GET","/api/v1/auth/me",null,initial).status()).isEqualTo(401);
+        assertThat(call("GET","/api/v1/auth/me",null,active).body().path("must_change_password").asBoolean()).isFalse();
+        String refresh=call("POST","/api/v1/auth/refresh-tokens",null,active).body().path("refreshToken").asText();
+        assertThat(call("PUT","/api/v1/users/"+id+"/password",Map.of("temporaryPassword","0482"),admin).status()).isEqualTo(400);
+        assertThat(call("PUT","/api/v1/users/"+id+"/password",Map.of("temporaryPassword","1234"),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,active).status()).isEqualTo(401);
+        assertThat(call("POST","/api/v1/auth/refresh",Map.of("refreshToken",refresh),null).status()).isEqualTo(401);
+        // Legacy deadlines are ignored; no scheduler or user creation deletes accounts.
+        jdbc.update("update users set initial_password_expires_at=now()-interval '1 day' where id=?",id);
+        Reply resetLogin=call("POST","/api/v1/auth/login",Map.of("username",name,"password","1234","clientType","PC"),null);
+        assertThat(resetLogin.status()).isEqualTo(200);
+        String reset=resetLogin.body().path("accessToken").asText();
+        assertThat(call("GET","/api/v1/trolleys",null,reset).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/users",Map.of("username",name+"-other","displayName","Other","initialPassword","1234","role","PRODUCTION_MANAGER"),admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select count(*) from users where id=?",Integer.class,id)).isEqualTo(1);
+        for(Object bad:List.of("123","12345","１２３４"," 1234",1234)) {
+            assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password",bad,"clientType","PC"),null).status()).isEqualTo(400);
+            assertThat(call("PUT","/api/v1/users/"+id+"/password",Map.of("temporaryPassword",bad),admin).status()).isEqualTo(400);
+        }
+        for(int i=0;i<6;i++)assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","9999","clientType","PC"),null).status()).isEqualTo(401);
+        assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","1234","clientType","PC"),null).status()).isEqualTo(200);
     }
-
     @Test void postgresPagingCountsFilteredRowsAndTreatsSearchAsLiteral(){
         String sql="select * from (values (1,'Alpha'),(2,'aLPha two'),(3,'100%_literal'),(4,'Beta')) sample(id,name) order by id";
         var first=Pages.query(jdbc,new Pages.Options(0,1,"alpha"),sql);
@@ -1158,7 +1163,7 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void styleConfiguratorCanManageProcessesTagsAndStorageOnPc()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString().substring(0,8),username="config-manager-"+suffix;
-        assertThat(call("POST","/api/v1/users",Map.of("username",username,"displayName","Configurator","initialPassword","ChangeMe123!","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",Map.of("username",username,"displayName","Configurator","initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
         String token=login(username,"PC"),processUid="CFG-P-"+suffix,storageUid="CFG-S-"+suffix,spareUid="CFG-T-"+suffix;
         for(String uid:List.of(processUid,storageUid,spareUid))
             assertThat(call("POST","/api/v1/nfc-tags",Map.of("name",uid,"uid",uid),token).status()).isEqualTo(200);
@@ -1179,7 +1184,7 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void plannedLotsAreGeneratedAtReleaseAndConfiguratorOwnsAllLotsOfTheirStyles()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString(),owner="lot-owner-"+suffix,other="lot-other-"+suffix;
-        for(String name:List.of(owner,other))assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","ChangeMe123!","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
+        for(String name:List.of(owner,other))assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
         String creator=login(owner,"PC"),outsider=login(other,"PC");
         UUID station=UUID.randomUUID(),process=UUID.randomUUID(),secondProcess=UUID.randomUUID();
         jdbc.update("insert into stations(id,code,name) values (?,?,?)",station,"LM-S-"+suffix,"Lot station");
@@ -1282,7 +1287,7 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void styleConfiguratorPadManagesTagsForAllAssetTypes()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString(),user="tag-pad-"+suffix;
-        assertThat(call("POST","/api/v1/users",java.util.Map.of("username",user,"displayName",user,"initialPassword","ChangeMe123!","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",java.util.Map.of("username",user,"displayName",user,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
         String pad=login(user,"PAD");
         UUID station=UUID.randomUUID(),process=UUID.randomUUID(),deviceProcess=UUID.randomUUID(),machine=UUID.randomUUID(),area=UUID.randomUUID(),unit=UUID.randomUUID(),trolley=UUID.randomUUID();
         jdbc.update("insert into stations(id,code,name) values (?,?,?)",station,"TP-S-"+suffix,"Station");
@@ -1318,7 +1323,7 @@ class PostgresWorkflowIntegrationTest {
         UUID owner=null;
         for(String role:List.of("STYLE_CONFIGURATOR","NW","ADMIN_IT","PRODUCTION_MANAGER")){
             String name=role+"-edit-"+suffix;
-            Reply user=call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","ChangeMe123!","role",role),admin);
+            Reply user=call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","1234","role",role),admin);
             assertThat(user.status()).isEqualTo(200);
             if(role.equals("STYLE_CONFIGURATOR"))owner=UUID.fromString(user.body().get("id").asText());
             tokens.put(role,login(name,"PC"));
@@ -1343,7 +1348,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("select count(*) from audit_log where object_id=? and action='UPDATE_QUANTITY'",Integer.class,lot)).isEqualTo(4);
         for(String role:List.of("STYLE_CONFIGURATOR","SUPERVISOR")){
             String name="outside-edit-"+role+suffix;
-            assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","ChangeMe123!","role",role),admin).status()).isEqualTo(200);
+            assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","1234","role",role),admin).status()).isEqualTo(200);
             String token=login(name,"PC");
             assertThat(call("PUT",path,Map.of("quantity",100,"reason","Not permitted"),token).status()).isEqualTo(403);
         }
@@ -1413,7 +1418,7 @@ class PostgresWorkflowIntegrationTest {
         jdbc.update("insert into stations(id,code,name) values (?,?,?),(?,?,?)",station,"SC-"+suffix,"Scoped",outsideStation,"OUT-"+suffix,"Outside");
         jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?),(?,?,?,?)",process,"SC-P-"+suffix,"Scoped process",station,outside,"OUT-P-"+suffix,"Other process",outsideStation);
         String username="custom-"+suffix;
-        Reply user=call("POST","/api/v1/users",Map.of("username",username,"displayName","Custom","initialPassword","ChangeMe123!","role",code,"processAssignments",List.of(Map.of("processId",process.toString(),"activeOnShift",true))),admin);
+        Reply user=call("POST","/api/v1/users",Map.of("username",username,"displayName","Custom","initialPassword","1234","role",code,"processAssignments",List.of(Map.of("processId",process.toString(),"activeOnShift",true))),admin);
         assertThat(user.status()).isEqualTo(200);String userId=user.body().get("id").asText(),token=login(username,"PC");
         Reply me=call("GET","/api/v1/auth/me",null,token);assertThat(me.status()).isEqualTo(200);assertThat(me.body().get("modules").size()).isEqualTo(2);
         assertThat(call("GET","/api/v1/processes",null,token).body().get("items").size()).isEqualTo(1);
@@ -1464,7 +1469,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/ui/lookups",null,token).status()).isEqualTo(403);
         // Style Configurator creates atomically and sees only its own records, including drafts.
         String author="author-"+suffix,otherAuthor="other-author-"+suffix;
-        for(String name:List.of(author,otherAuthor))assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","ChangeMe123!","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
+        for(String name:List.of(author,otherAuthor))assertThat(call("POST","/api/v1/users",Map.of("username",name,"displayName",name,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
         String authorToken=login(author,"PC"),otherToken=login(otherAuthor,"PC");
         assertThat(call("GET","/api/v1/ui/lookups",null,authorToken).body().get("processes").get("items").size()).isGreaterThanOrEqualTo(2);
         assertThat(call("GET","/api/v1/processes",null,authorToken).status()).isEqualTo(200);
@@ -1571,16 +1576,16 @@ class PostgresWorkflowIntegrationTest {
         UUID otherProcess=UUID.randomUUID();jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?::uuid)",otherProcess,"OTHER-P-"+suffix,"Other process",otherStation);
         var assignments=List.of(Map.of("processId",processId,"activeOnShift",true),Map.of("processId",otherProcess.toString(),"activeOnShift",true));
         String username="pm-"+suffix;
-        Reply user=call("POST","/api/v1/users",Map.of("username",username,"displayName","Process manager","initialPassword","ChangeMe123!","role","PROCESS_MANAGER","processAssignments",assignments),admin);
+        Reply user=call("POST","/api/v1/users",Map.of("username",username,"displayName","Process manager","initialPassword","1234","role","PROCESS_MANAGER","processAssignments",assignments),admin);
         assertThat(user.status()).as(user.body().toString()).isEqualTo(200);assertThat(user.body().get("processAssignments").size()).isEqualTo(2);
         String pm=login(username,"PAD");
         Reply own=call("GET","/api/v1/stations",null,pm);assertThat(own.status()).isEqualTo(200);assertThat(own.body().get("items").size()).isEqualTo(2);
         assertThat(call("GET","/api/v1/users",null,pm).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/access-roles",null,admin).body().get("items").size()).isEqualTo(7);
         assertThat(call("POST","/api/v1/access-roles",Map.of("code","CUSTOM"),admin).status()).isEqualTo(400);
-        Reply supervisor=call("POST","/api/v1/users",Map.of("username","sup-"+suffix,"displayName","Supervisor","initialPassword","ChangeMe123!","role","SUPERVISOR"),admin);
+        Reply supervisor=call("POST","/api/v1/users",Map.of("username","sup-"+suffix,"displayName","Supervisor","initialPassword","1234","role","SUPERVISOR"),admin);
         assertThat(supervisor.status()).isEqualTo(200);
-        assertThat(call("POST","/api/v1/auth/login",Map.of("username","sup-"+suffix,"password","ChangeMe123!","clientType","PC"),null).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/auth/login",Map.of("username","sup-"+suffix,"password","1234","clientType","PC"),null).status()).isEqualTo(200);
         String sup=login("sup-"+suffix,"PAD");assertThat(call("GET","/api/v1/stations/"+station,null,sup).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/stations/%"+Integer.toHexString(station.charAt(0))+station.substring(1),null,sup).status()).isEqualTo(403);
         // Role permission edits are effective for an already-issued token.
@@ -1592,8 +1597,8 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/sync/bootstrap",null,pm).body().get("processAssignments").size()).isEqualTo(2);
         assertThat(call("GET","/api/v1/sync/changes?since=2020-01-01T00:00:00Z",null,pm).status()).isEqualTo(200);
         assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",deviceUid),pm).status()).isEqualTo(403);
-        assertThat(call("POST","/api/v1/users",Map.of("username","top-"+suffix,"displayName","Top manager","initialPassword","ChangeMe123!","role","TOP_MANAGER"),admin).status()).isEqualTo(200);
-        assertThat(call("POST","/api/v1/auth/login",Map.of("username","top-"+suffix,"password","ChangeMe123!","clientType","PAD"),null).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/users",Map.of("username","top-"+suffix,"displayName","Top manager","initialPassword","1234","role","TOP_MANAGER"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/auth/login",Map.of("username","top-"+suffix,"password","1234","clientType","PAD"),null).status()).isEqualTo(403);
         String top=login("top-"+suffix,"PC");
         assertThat(call("POST","/api/v1/styles",Map.of("styleNumber","FORBIDDEN","description",""),top).status()).isEqualTo(403);
         String pcManager=login(username,"PC");
@@ -1687,12 +1692,14 @@ class PostgresWorkflowIntegrationTest {
         Reply process=call("POST","/api/v1/processes",processBody,admin);assertThat(process.status()).as(process.body().toString()).isEqualTo(200);
         String processId=process.body().get("id").asText(),code=process.body().get("code").asText(),oldStation=process.body().get("station_id").asText();assertThat(code).startsWith("P-");
         String username="mock-user-"+suffix;
-        Reply user=call("POST","/api/v1/users",Map.of("username",username,"displayName","Mock user","initialPassword","ChangeMe123!","role","PROCESS_MANAGER","processAssignments",List.of(Map.of("processId",processId,"activeOnShift",true))),admin);
+        Reply user=call("POST","/api/v1/users",Map.of("username",username,"displayName","Mock user","initialPassword","1234","role","PROCESS_MANAGER","processAssignments",List.of(Map.of("processId",processId,"activeOnShift",true))),admin);
         assertThat(user.status()).as(user.body().toString()).isEqualTo(200);String userId=user.body().get("id").asText();
         assertThat(user.body().has("stations")).isFalse();
-        Reply token=call("POST","/api/v1/auth/login",Map.of("username",username,"password","ChangeMe123!","clientType","PAD"),null);assertThat(token.status()).isEqualTo(200);
+        Reply token=call("POST","/api/v1/auth/login",Map.of("username",username,"password","1234","clientType","PAD"),null);assertThat(token.status()).isEqualTo(200);
         assertThat(token.body().get("processAssignments").get(0).get("stationId").asText()).isEqualTo(oldStation);String pm=token.body().get("accessToken").asText();
-        assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword","ChangeMe123!","newPassword","ReadyForWork123!"),pm).status()).isEqualTo(200);
+        Reply changedPin=call("POST","/api/v1/auth/change-password",Map.of("currentPassword","1234","newPassword","5678"),pm);
+        assertThat(changedPin.status()).isEqualTo(200);
+        pm=changedPin.body().path("authentication").path("accessToken").asText();
         processBody.put("stationNumber","MOVED-"+suffix);processBody.put("name","Edited mock process");
         Reply moved=call("PUT","/api/v1/processes/"+processId,processBody,admin);assertThat(moved.status()).as(moved.body().toString()).isEqualTo(200);
         assertThat(moved.body().get("code").asText()).isEqualTo(code);String station=moved.body().get("station_id").asText();assertThat(station).isNotEqualTo(oldStation);
@@ -1735,7 +1742,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/nfc-tags/"+tags.get(2),null,admin).body().get("assigned").asBoolean()).isFalse();
         assertThat(call("PUT","/api/v1/users/"+userId,Map.of("username",username,"displayName","Edited user","role","PROCESS_MANAGER","processAssignments",List.of(Map.of("processId",processId,"activeOnShift",true))),admin).status()).isEqualTo(200);
         assertThat(call("DELETE","/api/v1/users/"+userId,null,admin).body().get("enabled").asBoolean()).isFalse();
-        assertThat(call("GET","/api/v1/auth/me",null,pm).status()).isEqualTo(403);
+        assertThat(call("GET","/api/v1/auth/me",null,pm).status()).isEqualTo(401);
         assertThat(jdbc.queryForObject("select to_regclass('public.user_station_assignments') is null",Boolean.class)).isTrue();
     }
 
@@ -1808,7 +1815,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("20");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("21");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");

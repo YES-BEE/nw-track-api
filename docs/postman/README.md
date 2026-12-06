@@ -1,3 +1,5 @@
+> **PIN V21:** All roles use four-digit PINs. Initial/reset PINs do not expire. PIN changes return a replacement access token. See [the current PIN contract](../PIN_AUTHENTICATION.md).
+
 # NW Track frontend handoff
 
 ## Station display additions
@@ -108,7 +110,7 @@ See [process assignment and configuration examples](../PROCESS_ASSIGNMENT_V5.md)
 
 List requests now return `items`, `page`, `size` and `totalElements`; use query
 parameters `search`, `page` and `size`. POST/PUT users accept `status` (`ACTIVE` or `INACTIVE`). New accounts
-must change their initial password within seven days. See the
+must change their initial PIN before application access; it has no expiry. See the
 [API change guide](../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md) for details and examples.
 
 For planned lots, generated numbers, batch creation and trolley mapping, see [Lot Management](../LOT_MANAGEMENT.md). Folder 20 contains trolley assignment/unassignment. Create style with lotCount and optional quantity; release creates the planned lots. Additional lot creation returns createdCount and items; copy a lot UUID from items into lotId.

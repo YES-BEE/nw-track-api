@@ -20,7 +20,7 @@ public record NwTrackProperties(
             @NotBlank String issuer,
             @NotNull Duration accessTokenTtl,
             @NotBlank String bootstrapAdminUsername,
-            @NotBlank String bootstrapAdminPassword) {}
+            @com.yesbee.nwtrack.auth.Pin String bootstrapAdminPassword) {}
 
     public record Transport(
             @NotBlank String provider,

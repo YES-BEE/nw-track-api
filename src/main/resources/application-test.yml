@@ -12,7 +12,7 @@ nwtrack:
     issuer: nwtrack-test
     access-token-ttl: 15m
     bootstrap-admin-username: admin
-    bootstrap-admin-password: ChangeMe123!
+    bootstrap-admin-password: "1234"
   transport:
     provider: simulator
     simulator-step-delay: 1ms

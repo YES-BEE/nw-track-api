@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+random_pin() {
+  local value
+  while true; do
+    value=$((16#$(openssl rand -hex 2)))
+    if (( value < 60000 )); then
+      printf '%04d' "$((value % 10000))"
+      return
+    fi
+  done
+}
+
+
 ACTION="${1:-start}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
@@ -29,7 +41,7 @@ DB_USERNAME=nwtrack_app
 DB_PASSWORD=$(openssl rand -hex 24)
 JWT_SECRET_BASE64=$(openssl rand -base64 48 | tr -d '\n')
 BOOTSTRAP_ADMIN_USERNAME=admin
-BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 18)
+BOOTSTRAP_ADMIN_PASSWORD=$(random_pin)
 FACTORY_NAME=NW Track Factory
 APP_DOMAIN=$APP_DOMAIN_DEFAULT
 BIND_ADDRESS=127.0.0.1

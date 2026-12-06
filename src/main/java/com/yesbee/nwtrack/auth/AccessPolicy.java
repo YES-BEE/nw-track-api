@@ -24,7 +24,7 @@ public class AccessPolicy {
     public boolean analyticsGlobal(){return global()||role().equals("SUPERVISOR");}
     public void channel(String username,String channel) {
         if (!Set.of("PC","PAD").contains(channel)) throw new IllegalArgumentException("clientType must be PC or PAD");
-        Integer count=jdbc.queryForObject("select count(*) from users u join user_roles ur on ur.user_id=u.id join roles r on r.id=ur.role_id where lower(u.username)=lower(?) and u.enabled and (u.initial_password_expires_at is null or u.initial_password_expires_at>now()) and r.active and case when ?='PC' then r.pc_access else r.pad_access end",Integer.class,username,channel);
+        Integer count=jdbc.queryForObject("select count(*) from users u join user_roles ur on ur.user_id=u.id join roles r on r.id=ur.role_id where lower(u.username)=lower(?) and u.enabled and r.active and case when ?='PC' then r.pc_access else r.pad_access end",Integer.class,username,channel);
         if (count==null||count==0) throw new AccessDeniedException("Role does not allow this application channel");
     }
     public void require(String permission) {

@@ -12,7 +12,7 @@ class ModuleAccessServiceTest {
     @Test void givenStorageModuleWhenAccessingUnitsThenStationConfigurationIsNotGranted(){
         var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(0);
+        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(0);
         when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("CUSTOM_STORAGE");
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("storage").build());
         when(access.modulesForUsername("storage")).thenReturn(List.of(Map.of("key","storage")));
@@ -25,18 +25,18 @@ class ModuleAccessServiceTest {
         var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
         when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
-        when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(1);
+        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(1);
         var modules=new ModuleAccessService(jdbc,access);
         modules.authorize("/api/v1/auth/me","GET");
         modules.authorize("/api/v1/auth/change-password","POST");
         modules.authorize("/api/v1/auth/logout","POST");
-        assertThatThrownBy(()->modules.authorize("/api/v1/lots","GET")).isInstanceOf(AccessDeniedException.class).hasMessageContaining("initial password");
+        assertThatThrownBy(()->modules.authorize("/api/v1/lots","GET")).isInstanceOf(AccessDeniedException.class).hasMessageContaining("PIN");
         assertThatThrownBy(()->modules.authorize("/api/v1/auth/refresh-tokens","POST")).isInstanceOf(AccessDeniedException.class);
     }
     @Test void grantsConfiguratorDraftEditingAndConfigurationModulesWithoutOperations(){
         var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(0);
+        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(0);
         when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
         when(access.ownStylesOnly()).thenReturn(true);
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("creator").build());
@@ -62,7 +62,7 @@ class ModuleAccessServiceTest {
     @Test void limitsPadConfiguratorToOwnedStyleLotAndTrolleyEndpoints(){
         var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,actor)).thenReturn(0);
+        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(0);
         when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("creator").build());
         when(access.modulesForUsername("creator")).thenReturn(List.of(Map.of("key","lots"),Map.of("key","tags")));

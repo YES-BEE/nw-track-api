@@ -71,6 +71,19 @@ function Assert-Prerequisites {
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose is installed but could not run." }
 }
 
+function New-RandomPin {
+    $bytes = New-Object byte[] 2
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        do {
+            $generator.GetBytes($bytes)
+            $value = [BitConverter]::ToUInt16($bytes, 0)
+        } while ($value -ge 60000)
+        return ($value % 10000).ToString("D4", [Globalization.CultureInfo]::InvariantCulture)
+    } finally {
+        $generator.Dispose()
+    }
+}
 function New-RandomHex([int]$ByteCount) {
     $bytes = New-Object byte[] $ByteCount
     $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -101,7 +114,7 @@ function New-EnvironmentFile {
     }
     $jwtSecret = [Convert]::ToBase64String($jwtBytes)
     $databasePassword = New-RandomHex 24
-    $adminPassword = New-RandomHex 18
+    $adminPassword = New-RandomPin
 
     @(
         "DB_NAME=nwtrack"
@@ -119,8 +132,8 @@ function New-EnvironmentFile {
 
     Write-Host "Created secure runtime configuration: $environmentFile" -ForegroundColor Green
     Write-Host "Initial administrator username: admin" -ForegroundColor Yellow
-    Write-Host "Initial administrator password: $adminPassword" -ForegroundColor Yellow
-    Write-Host "Store this password securely. It will not be printed during later starts." -ForegroundColor Yellow
+    Write-Host "Initial administrator PIN: $adminPassword" -ForegroundColor Yellow
+    Write-Host "Store this PIN securely. It will not be printed during later starts." -ForegroundColor Yellow
 }
 
 function Get-Settings {

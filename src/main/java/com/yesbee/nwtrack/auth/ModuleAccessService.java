@@ -22,8 +22,8 @@ public class ModuleAccessService {
     public void authorize(String path,String method){
         access.session();
         if(!Set.of("/api/v1/auth/me","/api/v1/auth/change-password","/api/v1/auth/logout").contains(path)
-            &&jdbc.queryForObject("select count(*) from users where id=? and initial_password_expires_at is not null",Integer.class,access.actor())>0)
-            throw new AccessDeniedException("Change the initial password before using the application");
+            &&jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,access.actor())>0)
+            throw new AccessDeniedException("Change your initial or reset PIN before using the application");
 
         if("PAD".equals(access.clientType())&&"STYLE_CONFIGURATOR".equals(access.role())){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");

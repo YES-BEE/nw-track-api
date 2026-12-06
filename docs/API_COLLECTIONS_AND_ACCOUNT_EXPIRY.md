@@ -116,36 +116,13 @@ Filtering, count and LIMIT/OFFSET run in PostgreSQL, so only a page is loaded in
 the API. Generic substring searches and deep offsets can still scan many rows;
 very large installations may need dedicated indexed searches for frequent queries.
 
-## Seven-day initial account lifetime
+## Initial PIN changes without expiry
 
-Only users newly created through POST `/users` after this change receive an
-`initial_password_expires_at` timestamp, exactly seven days after creation. The
-timestamp is returned in user details and `/auth/me`.
-
-Before expiry, the user logs in, reads `/auth/me` if needed, and changes the password:
-
-```http
-POST /api/v1/auth/change-password
-Content-Type: application/json
-
-{"currentPassword":"InitialPassword123!","newPassword":"MyNewPassword123!"}
-```
-
-The new password must differ from the current password. Until this first password
-change, the user can call only `/auth/me`, `/auth/change-password` and `/auth/logout`.
-A successful password change clears the deadline permanently.
-
-After seven days without that change, login, refresh and existing application tokens
-are rejected immediately. A scheduled cleanup deletes the pending account within
-the next minute while the service is running (and after restart). Creating users
-also cleans expired accounts, allowing an expired username to be recreated without
-waiting for the scheduled run. Old tokens cannot access a recreated account.
-
-Inactive new accounts also expire. Reactivation, profile edits and temporary password
-resets do not extend their original deadline. Existing users, the bootstrap admin,
-and accounts that have completed the first password change are excluded. A later
-admin password reset never starts a new deletion period.
-
+All roles use username plus a four-digit PIN. New and reset accounts must change
+that PIN before using the application, but it does not expire and accounts are
+not deleted due to credential age. V21 clears legacy deadlines and removes the
+cleanup service. See [PIN authentication](PIN_AUTHENTICATION.md) for the current
+contracts, replacement access token and deployment procedure.
 ## Windows installer
 
 The empty-argument Administrator launch is fixed. Run from the repository root:

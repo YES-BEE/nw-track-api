@@ -1,3 +1,5 @@
+> **PIN V21:** All roles use four-digit PINs. Initial/reset PINs do not expire. PIN changes return a replacement access token. See [the current PIN contract](docs/PIN_AUTHENTICATION.md).
+
 > **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](docs/STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
 
 # NW Track API
@@ -16,7 +18,7 @@ For generated lot numbers, planned lot creation at release, optional quantities,
 ownership and trolley mapping, see [Lot Management](docs/LOT_MANAGEMENT.md).
 
 For user active/inactive fields, Trolley/Lot module grants, paged collection responses,
-and the seven-day initial account lifetime, see [the API change guide](docs/API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md).
+and initial PIN changes without expiry, see [the API change guide](docs/API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md).
 
 Spring Boot modular-monolith implementation of the consolidated NW Track backend and deployment design.
 

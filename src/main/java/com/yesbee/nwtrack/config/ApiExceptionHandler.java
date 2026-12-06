@@ -19,6 +19,12 @@ import org.springframework.security.core.AuthenticationException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    ProblemDetail unreadableJson(org.springframework.http.converter.HttpMessageNotReadableException ex) {
+        ProblemDetail detail=ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,"Request body contains invalid JSON or an invalid field type.");
+        detail.setProperty("code","INVALID_ARGUMENT");
+        return detail;
+    }
     @ExceptionHandler(AccessDeniedException.class)
     ProblemDetail forbidden(AccessDeniedException ex) {
         ProblemDetail detail=ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,ex.getMessage());

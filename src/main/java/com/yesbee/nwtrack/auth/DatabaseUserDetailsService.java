@@ -16,9 +16,9 @@ public class DatabaseUserDetailsService implements UserDetailsService {
     public DatabaseUserDetailsService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     @Override public UserDetails loadUserByUsername(String username) {
-        List<AccountRow> accounts = jdbc.query("select id, username, password_hash, enabled from users where lower(username)=lower(?) and (initial_password_expires_at is null or initial_password_expires_at>now())",
+        List<AccountRow> accounts = jdbc.query("select id, username, password_hash, enabled from users where lower(username)=lower(?)",
                 (rs, n) -> new AccountRow(rs.getObject("id").toString(), rs.getString("username"), rs.getString("password_hash"), rs.getBoolean("enabled")), username.trim());
-        if (accounts.isEmpty()) throw new UsernameNotFoundException("Invalid username or password");
+        if (accounts.isEmpty()) throw new UsernameNotFoundException("Invalid username or PIN");
         AccountRow account = accounts.getFirst();
         List<SimpleGrantedAuthority> roles = jdbc.query("select r.code from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?::uuid",
                 (rs, n) -> new SimpleGrantedAuthority("ROLE_" + rs.getString(1)), account.id());

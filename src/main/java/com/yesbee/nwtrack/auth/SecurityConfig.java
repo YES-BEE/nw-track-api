@@ -67,7 +67,12 @@ public class SecurityConfig {
     }
 
     @Bean JwtEncoder jwtEncoder(SecretKey key) { return NimbusJwtEncoder.withSecretKey(key).build(); }
-    @Bean JwtDecoder jwtDecoder(SecretKey key) { return NimbusJwtDecoder.withSecretKey(key).build(); }
+    @Bean JwtDecoder jwtDecoder(SecretKey key, CredentialTokenValidator credentials) {
+        var decoder = NimbusJwtDecoder.withSecretKey(key).build();
+        decoder.setJwtValidator(new org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator<>(
+                org.springframework.security.oauth2.jwt.JwtValidators.createDefault(), credentials));
+        return decoder;
+    }
 
     @Bean JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
