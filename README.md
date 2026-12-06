@@ -1,3 +1,5 @@
+> **Credential policy V22:** PIN remains the default. PASSWORD mode, public policy discovery and controlled upgrades are documented in [Credential policy](docs/CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
+
 > **PIN V21:** All roles use four-digit PINs. Initial/reset PINs do not expire. PIN changes return a replacement access token. See [the current PIN contract](docs/PIN_AUTHENTICATION.md).
 
 > **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](docs/STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.
@@ -163,7 +165,7 @@ Use the returned JWT as `Authorization: Bearer <token>`.
 - Back up the named PostgreSQL volume/database externally to meet the selected five-minute RPO; a single physical server alone cannot provide that RPO after server loss.
 ## Frontend integration handoff
 
-Import the collection and LAN environment from [docs/postman](docs/postman/README.md). It includes 165 requests in 24 use-case folders. The [v21 role/module contract](docs/ROLE_MODULES_V21.md) documents custom roles, independent screen grants, Style Configurator ownership and migration. Process-only assignments, NFC modes and final QC remain documented in the [configuration design](docs/CONFIGURATION_V8_DESIGN.md).
+Import the collection and LAN environment from [docs/postman](docs/postman/README.md). It includes 166 requests in 25 use-case folders. The [v21 role/module contract](docs/ROLE_MODULES_V21.md) documents custom roles, independent screen grants, Style Configurator ownership and migration. Process-only assignments, NFC modes and final QC remain documented in the [configuration design](docs/CONFIGURATION_V8_DESIGN.md).
 
 ## API documentation
 

@@ -1,3 +1,5 @@
+> **Credential policy V22:** PIN remains the default. PASSWORD mode, public policy discovery and controlled upgrades are documented in [Credential policy](CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
+
 # Four-digit PIN authentication (V21)
 
 All roles sign in with username plus exactly four ASCII digits. PINs are JSON

@@ -1,7 +1,6 @@
 package com.yesbee.nwtrack.auth;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import java.util.*;
@@ -10,40 +9,37 @@ import static org.mockito.Mockito.*;
 
 class ModuleAccessServiceTest {
     @Test void givenStorageModuleWhenAccessingUnitsThenStationConfigurationIsNotGranted(){
-        var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
+        var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(0);
         when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("CUSTOM_STORAGE");
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("storage").build());
         when(access.modulesForUsername("storage")).thenReturn(List.of(Map.of("key","storage")));
-        var modules=new ModuleAccessService(jdbc,access);
+        var policy=mock(CredentialPolicyService.class);var modules=new ModuleAccessService(access,policy);
         modules.authorize("/api/v1/storage-units","GET");
         assertThatThrownBy(()->modules.authorize("/api/v1/stations","GET")).isInstanceOf(AccessDeniedException.class);
         verify(access,never()).require(anyString());
     }
     @Test void pendingInitialPasswordAllowsPasswordSetupButBlocksApplicationData(){
-        var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
+        var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
         when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
-        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(1);
-        var modules=new ModuleAccessService(jdbc,access);
+        var policy=mock(CredentialPolicyService.class);var modules=new ModuleAccessService(access,policy);when(policy.requiresChange(actor)).thenReturn(true);
         modules.authorize("/api/v1/auth/me","GET");
         modules.authorize("/api/v1/auth/change-password","POST");
         modules.authorize("/api/v1/auth/logout","POST");
-        assertThatThrownBy(()->modules.authorize("/api/v1/lots","GET")).isInstanceOf(AccessDeniedException.class).hasMessageContaining("PIN");
+        assertThatThrownBy(()->modules.authorize("/api/v1/lots","GET")).isInstanceOf(AccessDeniedException.class).hasMessageContaining("credential");
         assertThatThrownBy(()->modules.authorize("/api/v1/auth/refresh-tokens","POST")).isInstanceOf(AccessDeniedException.class);
     }
     @Test void grantsConfiguratorDraftEditingAndConfigurationModulesWithoutOperations(){
-        var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
+        var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(0);
         when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
         when(access.ownStylesOnly()).thenReturn(true);
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("creator").build());
         when(access.modulesForUsername("creator")).thenReturn(List.of(
             Map.of("key","lots"),Map.of("key","newstyle"),Map.of("key","process"),
             Map.of("key","tags"),Map.of("key","storage"),Map.of("key","trolleys")));
-        var modules=new ModuleAccessService(jdbc,access);
+        var policy=mock(CredentialPolicyService.class);var modules=new ModuleAccessService(access,policy);
         modules.authorize("/api/v1/styles/"+UUID.randomUUID()+"/lots","POST");
         modules.authorize("/api/v1/lots/"+UUID.randomUUID()+"/cancel","POST");
         modules.authorize("/api/v1/lots/"+UUID.randomUUID()+"/trolley","PUT");
@@ -60,13 +56,12 @@ class ModuleAccessServiceTest {
         assertThatThrownBy(()->modules.authorize("/api/v1/lots/"+UUID.randomUUID()+"/dispatch","POST")).isInstanceOf(AccessDeniedException.class);
     }
     @Test void limitsPadConfiguratorToOwnedStyleLotAndTrolleyEndpoints(){
-        var jdbc=mock(JdbcTemplate.class);var access=mock(AccessPolicy.class);
+        var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,actor)).thenReturn(0);
         when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("creator").build());
         when(access.modulesForUsername("creator")).thenReturn(List.of(Map.of("key","lots"),Map.of("key","tags")));
-        var modules=new ModuleAccessService(jdbc,access);String id=UUID.randomUUID().toString();
+        var policy=mock(CredentialPolicyService.class);var modules=new ModuleAccessService(access,policy);String id=UUID.randomUUID().toString();
         modules.authorize("/api/v1/auth/me","GET");
         modules.authorize("/api/v1/auth/change-password","POST");
         modules.authorize("/api/v1/auth/refresh-tokens","POST");

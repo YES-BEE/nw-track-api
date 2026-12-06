@@ -1,3 +1,5 @@
+> **Credential policy V22:** PIN remains the default. PASSWORD mode, public policy discovery and controlled upgrades are documented in [Credential policy](CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
+
 > **PIN V21:** All roles use four-digit PINs. Initial/reset PINs do not expire. PIN changes return a replacement access token. See [the current PIN contract](PIN_AUTHENTICATION.md).
 
 > **Storage V19:** Storage Areas and Station ownership are retired. Use standalone, single-occupancy Storage Units with exactly one NFC tag. See [the current storage contract](STANDALONE_STORAGE_UNITS.md). Storage sections below describe the older model.

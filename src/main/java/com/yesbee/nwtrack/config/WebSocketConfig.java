@@ -7,6 +7,7 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 import com.yesbee.nwtrack.auth.AccessPolicy;
+import com.yesbee.nwtrack.auth.CredentialPolicyService;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -27,10 +28,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final String[] allowedOrigins;
     private final AccessPolicy access;
     private final JdbcTemplate jdbc;
+    private final CredentialPolicyService credentials;
 
-    public WebSocketConfig(@Value("${nwtrack.allowed-origins}") String[] allowedOrigins,AccessPolicy access,JdbcTemplate jdbc) {
+    public WebSocketConfig(@Value("${nwtrack.allowed-origins}") String[] allowedOrigins,AccessPolicy access,JdbcTemplate jdbc,CredentialPolicyService credentials) {
         this.allowedOrigins = allowedOrigins;
         this.access=access;this.jdbc=jdbc;
+        this.credentials=credentials;
     }
     @Override public void configureClientInboundChannel(ChannelRegistration registration){
         registration.interceptors(new ChannelInterceptor(){
@@ -40,6 +43,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     if(!(headers.getUser() instanceof JwtAuthenticationToken auth))throw new AccessDeniedException("Authentication required");
                     var jwt=auth.getToken();access.channel(jwt.getSubject(),Objects.requireNonNullElse(jwt.getClaimAsString("clientType"),"PC"));
                     UUID actor=jdbc.queryForObject("select id from users where lower(username)=lower(?) and enabled",UUID.class,jwt.getSubject());
+                    if(credentials.requiresChange(actor))throw new AccessDeniedException("Change your initial, reset or outdated credential before subscribing");
                     if(!access.effectivePermissions(actor,Objects.requireNonNullElse(jwt.getClaimAsString("clientType"),"PC")).contains("READ")||!jwt.getClaimAsStringList("roles").contains(access.role(actor)))throw new AccessDeniedException("Read access or role changed; log in again");
                     String destination=headers.getDestination();
                     if(headers.getCommand()!=StompCommand.SUBSCRIBE)throw new AccessDeniedException("Client messages are not supported");

@@ -12,6 +12,23 @@ random_pin() {
   done
 }
 
+bootstrap_credential() {
+  local mode="${1:-PIN}" minimum="${2:-12}" maximum="${3:-128}" length secret
+  [[ "$minimum" =~ ^[0-9]{1,4}$ && "$maximum" =~ ^[0-9]{1,4}$ ]] || { echo "Invalid credential length configuration" >&2; return 1; }
+  minimum=$((10#$minimum)); maximum=$((10#$maximum))
+  (( minimum >= 1 && minimum <= maximum && maximum <= 1024 )) || { echo "Invalid credential length range" >&2; return 1; }
+  case "$mode" in
+    PIN) random_pin ;;
+    PASSWORD)
+      length=24
+      (( length > maximum )) && length=$maximum
+      (( length < minimum )) && length=$minimum
+      secret="$(openssl rand -hex "$(((length+1)/2))")"
+      printf '%s' "${secret:0:length}"
+      ;;
+    *) echo "AUTH_CREDENTIAL_MODE must be PIN or PASSWORD" >&2; return 1 ;;
+  esac
+}
 
 ACTION="${1:-start}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -35,13 +52,18 @@ initialize_env() {
   require_command openssl
   if [[ ! -f "$ENV_FILE" ]]; then
     umask 077
+    local mode="${AUTH_CREDENTIAL_MODE:-PIN}" minimum="${AUTH_PASSWORD_MIN_LENGTH:-12}" maximum="${AUTH_PASSWORD_MAX_LENGTH:-128}" credential
+    credential="$(bootstrap_credential "$mode" "$minimum" "$maximum")"
     cat > "$ENV_FILE" <<EOF
 DB_NAME=nwtrack
 DB_USERNAME=nwtrack_app
 DB_PASSWORD=$(openssl rand -hex 24)
 JWT_SECRET_BASE64=$(openssl rand -base64 48 | tr -d '\n')
 BOOTSTRAP_ADMIN_USERNAME=admin
-BOOTSTRAP_ADMIN_PASSWORD=$(random_pin)
+BOOTSTRAP_ADMIN_PASSWORD=$credential
+AUTH_CREDENTIAL_MODE=$mode
+AUTH_PASSWORD_MIN_LENGTH=$minimum
+AUTH_PASSWORD_MAX_LENGTH=$maximum
 FACTORY_NAME=NW Track Factory
 APP_DOMAIN=$APP_DOMAIN_DEFAULT
 BIND_ADDRESS=127.0.0.1

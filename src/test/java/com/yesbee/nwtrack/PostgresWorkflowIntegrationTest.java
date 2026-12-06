@@ -4,17 +4,42 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yesbee.nwtrack.masterdata.NfcAssetService;
 import com.yesbee.nwtrack.notification.NotificationService;
+import com.yesbee.nwtrack.production.LotTrolleyService;
 import com.yesbee.nwtrack.production.ProductionService;
 import com.yesbee.nwtrack.production.StyleRevisionService;
 import com.yesbee.nwtrack.qc.QcService;
 import com.yesbee.nwtrack.shared.BusinessRuleException;
 import com.yesbee.nwtrack.shared.Pages;
+import com.yesbee.nwtrack.storage.StorageUnitService;
+import com.yesbee.nwtrack.workflow.LotProgressSql;
+import com.yesbee.nwtrack.workflow.OperationsController;
 import com.yesbee.nwtrack.workflow.OperationsService;
 import com.yesbee.nwtrack.workflow.PlacementService;
 import com.yesbee.nwtrack.workflow.ProcessMachineService;
-import com.yesbee.nwtrack.workflow.LotProgressSql;
+import java.math.BigDecimal;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,33 +49,17 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpHeaders;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.time.LocalDate;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -60,14 +69,70 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PostgresWorkflowIntegrationTest {
     @Container static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
     @DynamicPropertySource static void database(DynamicPropertyRegistry registry){registry.add("spring.datasource.url",postgres::getJdbcUrl);registry.add("spring.datasource.username",postgres::getUsername);registry.add("spring.datasource.password",postgres::getPassword);registry.add("spring.jpa.hibernate.ddl-auto",()->"validate");registry.add("spring.flyway.enabled",()->"true");registry.add("nwtrack.outbox.enabled",()->"false");}
-    @Autowired com.yesbee.nwtrack.workflow.OperationsController operationsController; @Autowired JdbcTemplate jdbc; @Autowired ProductionService production; @Autowired OperationsService operations; @Autowired PlacementService placements; @Autowired QcService qc; @Autowired NfcAssetService nfc; @Autowired ProcessMachineService machines; @Autowired StyleRevisionService revisions;
+    @Autowired OperationsController operationsController; @Autowired JdbcTemplate jdbc; @Autowired ProductionService production; @Autowired OperationsService operations; @Autowired PlacementService placements; @Autowired QcService qc; @Autowired NfcAssetService nfc; @Autowired ProcessMachineService machines; @Autowired StyleRevisionService revisions;
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @Autowired NotificationService notifications;
-    @Autowired com.yesbee.nwtrack.production.LotTrolleyService trolleyMappings;
+    @Autowired LotTrolleyService trolleyMappings;
     @Autowired PasswordEncoder passwords;
-    @Autowired com.yesbee.nwtrack.storage.StorageUnitService storageUnits;
+    @Autowired StorageUnitService storageUnits;
+    @Autowired JwtEncoder tokenEncoder;
+    @Autowired JwtDecoder tokenDecoder;
     private record Reply(int status,JsonNode body){}
+    @Test void givenAnExistingV21PinSessionWhenUsingDefaultPolicyThenItRemainsCompatible() throws Exception {
+        String current=login("admin","PC");
+        var claims=JwtClaimsSet.builder().claims(values->{
+            values.putAll(tokenDecoder.decode(current).getClaims());
+            values.remove("credentialPolicyVersion");
+        }).build();
+        String legacy=tokenEncoder.encode(JwtEncoderParameters.from(
+                JwsHeader.with(MacAlgorithm.HS256).build(),claims)).getTokenValue();
+        Reply me=call("GET","/api/v1/auth/me",null,legacy);
+        assertThat(me.status()).as(me.body().toString()).isEqualTo(200);
+        assertThat(me.body().path("must_change_password").asBoolean()).isFalse();
+        assertThat(call("POST","/api/v1/auth/refresh-tokens",null,legacy).status()).isEqualTo(200);
+    }
+    @Test void givenNoSessionWhenDiscoveringCredentialPolicyThenOnlyDefaultPinRulesAreReturned() throws Exception {
+        Reply policy=call("GET","/api/v1/auth/credential-policy",null,null);
+        assertThat(policy.status()).as(policy.body().toString()).isEqualTo(200);
+        assertThat(policy.body().path("mode").asText()).isEqualTo("PIN");
+        assertThat(policy.body().path("minLength").asInt()).isEqualTo(4);
+        assertThat(policy.body().path("maxLength").asInt()).isEqualTo(4);
+        assertThat(policy.body().path("digitsOnly").asBoolean()).isTrue();
+        assertThat(policy.body().has("username")).isFalse();
+        assertThat(policy.body().has("accessToken")).isFalse();
+        assertThat(policy.body().has("bootstrapAdminPassword")).isFalse();
+        JsonNode spec=call("GET","/v3/api-docs",null,null).body();
+        JsonNode operation=spec.path("paths").path("/api/v1/auth/credential-policy").path("get");
+        assertThat(operation.path("security").isArray()).isTrue();
+        assertThat(operation.path("security").size()).isZero();
+        assertThat(spec.path("components").path("schemas").path("CredentialPolicy").path("properties").has("mode")).isTrue();
+        assertThat(spec.path("components").path("schemas").path("View").path("properties").has("processId")).isTrue();
+    }
+
+    @Test void givenAnExistingPasswordWhenSwitchingBackToPinThenTheOldSecretCanBeVerifiedBeforeUpgrade() throws Exception {
+        String admin=login("admin","PC"),name="switch-to-pin-"+UUID.randomUUID();
+        Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","Returning PIN user","initialPassword","0123","role","PRODUCTION_MANAGER"),admin);
+        assertThat(created.status()).isEqualTo(200);
+        UUID id=UUID.fromString(created.body().path("id").asText());
+        String oldPassword=" an existing password ";
+        jdbc.update("update users set password_hash=?,must_change_password=false,credential_policy_version='PASSWORD:12:128:CODE_POINTS:v1' where id=?",passwords.encode(oldPassword),id);
+        Reply initial=call("POST","/api/v1/auth/login",Map.of("username",name,"password",oldPassword,"clientType","PC"),null);
+        assertThat(initial.status()).as(initial.body().toString()).isEqualTo(200);
+        String limited=initial.body().path("accessToken").asText();
+        JsonNode profile=call("GET","/api/v1/auth/me",null,limited).body();
+        assertThat(profile.path("must_change_password").asBoolean()).isTrue();
+        assertThat(profile.path("credential_upgrade_required").asBoolean()).isTrue();
+        assertThat(call("GET","/api/v1/trolleys",null,limited).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/auth/refresh-tokens",null,limited).status()).isEqualTo(403);
+        Reply changed=call("POST","/api/v1/auth/change-password",Map.of("currentPassword",oldPassword,"newPassword","0482"),limited);
+        assertThat(changed.status()).as(changed.body().toString()).isEqualTo(200);
+        String replacement=changed.body().path("authentication").path("accessToken").asText();
+        assertThat(call("GET","/api/v1/auth/me",null,limited).status()).isEqualTo(401);
+        assertThat(call("GET","/api/v1/auth/me",null,replacement).body().path("must_change_password").asBoolean()).isFalse();
+        assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","0482","clientType","PC"),null).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/auth/refresh-tokens",null,replacement).status()).isEqualTo(200);
+    }
     private record BinaryReply(int status,HttpHeaders headers,byte[] body){}
     private Reply call(String method,String path,Object body,String token)throws Exception{
         var builder=HttpRequest.newBuilder(URI.create("http://localhost:"+port+path)).header("Content-Type","application/json");
@@ -259,7 +324,7 @@ class PostgresWorkflowIntegrationTest {
         JsonNode card = reply.body().path("items").get(0);
         assertThat(card.path("timing").path("activeElapsedSeconds").asLong()).isBetween(1498L, 1502L);
         assertThat(card.path("timing").path("delaySeconds").asLong()).isBetween(298L, 302L);
-        assertThat(card.path("timing").path("elapsedPlannedPercent").decimalValue()).isBetween(new java.math.BigDecimal("124.8"), new java.math.BigDecimal("125.2"));
+        assertThat(card.path("timing").path("elapsedPlannedPercent").decimalValue()).isBetween(new BigDecimal("124.8"), new BigDecimal("125.2"));
         assertThat(card.path("activeMachines").get(0).path("id").asText()).isEqualTo(machine.toString());
         jdbc.update("update process_executions set planned_duration_seconds=null where id=?", f.execution());
         JsonNode untargeted = call("GET", base + "/lots?queue=CURRENT", null, admin).body().path("items").get(0).path("timing");
@@ -1142,7 +1207,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/users",Map.of("username",name+"-other","displayName","Other","initialPassword","1234","role","PRODUCTION_MANAGER"),admin).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select count(*) from users where id=?",Integer.class,id)).isEqualTo(1);
         for(Object bad:List.of("123","12345","１２３４"," 1234",1234)) {
-            assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password",bad,"clientType","PC"),null).status()).isEqualTo(400);
+            assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password",bad,"clientType","PC"),null).status()).isEqualTo(bad instanceof String ? 401 : 400);
             assertThat(call("PUT","/api/v1/users/"+id+"/password",Map.of("temporaryPassword",bad),admin).status()).isEqualTo(400);
         }
         for(int i=0;i<6;i++)assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","9999","clientType","PC"),null).status()).isEqualTo(401);
@@ -1815,7 +1880,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("21");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("22");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");

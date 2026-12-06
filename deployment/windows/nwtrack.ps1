@@ -71,6 +71,18 @@ function Assert-Prerequisites {
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose is installed but could not run." }
 }
 
+function New-BootstrapCredential([string]$Mode = "PIN", [int]$Minimum = 12, [int]$Maximum = 128) {
+    if ($Minimum -lt 1 -or $Minimum -gt $Maximum -or $Maximum -gt 1024) { throw "Invalid credential length range" }
+    switch ($Mode) {
+        "PIN" { return New-RandomPin }
+        "PASSWORD" {
+            $length = [Math]::Max($Minimum, [Math]::Min(24, $Maximum))
+            return (New-RandomHex ([int][Math]::Ceiling($length / 2.0))).Substring(0, $length)
+        }
+        default { throw "AUTH_CREDENTIAL_MODE must be PIN or PASSWORD" }
+    }
+}
+
 function New-RandomPin {
     $bytes = New-Object byte[] 2
     $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -114,7 +126,10 @@ function New-EnvironmentFile {
     }
     $jwtSecret = [Convert]::ToBase64String($jwtBytes)
     $databasePassword = New-RandomHex 24
-    $adminPassword = New-RandomPin
+    $credentialMode = if ($env:AUTH_CREDENTIAL_MODE) { $env:AUTH_CREDENTIAL_MODE } else { "PIN" }
+    $passwordMinimum = if ($env:AUTH_PASSWORD_MIN_LENGTH) { [int]$env:AUTH_PASSWORD_MIN_LENGTH } else { 12 }
+    $passwordMaximum = if ($env:AUTH_PASSWORD_MAX_LENGTH) { [int]$env:AUTH_PASSWORD_MAX_LENGTH } else { 128 }
+    $adminPassword = New-BootstrapCredential $credentialMode $passwordMinimum $passwordMaximum
 
     @(
         "DB_NAME=nwtrack"
@@ -123,6 +138,9 @@ function New-EnvironmentFile {
         "JWT_SECRET_BASE64=$jwtSecret"
         "BOOTSTRAP_ADMIN_USERNAME=admin"
         "BOOTSTRAP_ADMIN_PASSWORD=$adminPassword"
+        "AUTH_CREDENTIAL_MODE=$credentialMode"
+        "AUTH_PASSWORD_MIN_LENGTH=$passwordMinimum"
+        "AUTH_PASSWORD_MAX_LENGTH=$passwordMaximum"
         "FACTORY_NAME=NW Track Factory"
         "APP_DOMAIN=nowash-track.com"
         "BIND_ADDRESS=127.0.0.1"
@@ -132,8 +150,8 @@ function New-EnvironmentFile {
 
     Write-Host "Created secure runtime configuration: $environmentFile" -ForegroundColor Green
     Write-Host "Initial administrator username: admin" -ForegroundColor Yellow
-    Write-Host "Initial administrator PIN: $adminPassword" -ForegroundColor Yellow
-    Write-Host "Store this PIN securely. It will not be printed during later starts." -ForegroundColor Yellow
+    Write-Host "Initial administrator credential ($credentialMode): $adminPassword" -ForegroundColor Yellow
+    Write-Host "Store this credential securely. It will not be printed during later starts." -ForegroundColor Yellow
 }
 
 function Get-Settings {

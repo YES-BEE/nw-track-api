@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "165 normal requests in 24 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use four-digit PIN strings. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "166 normal requests in 25 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,6 +15,19 @@
                             ]
              },
     "item":  [
+                 {
+                     "name":"Credential policy discovery",
+                     "item":[
+                         {
+                             "name":"Read credential rules before login",
+                             "request":{
+                                 "method":"GET","header":[],"auth":{"type":"noauth"},
+                                 "url":{"raw":"{{baseUrl}}/api/v1/auth/credential-policy","host":["{{baseUrl}}"],"path":["api","v1","auth","credential-policy"]},
+                                 "description":"Anonymous, read-only configuration. PIN is the default. Top-level rules govern new credentials; existingCredential rules govern login/current secrets during transitions. No usernames, tokens or bootstrap secrets are returned."
+                             }
+                         }
+                     ]
+                 },
                  {
                      "name":"Station display overview and queues",
                      "item":[

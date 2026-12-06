@@ -1,33 +1,37 @@
 package com.yesbee.nwtrack.auth;
 
 import com.yesbee.nwtrack.shared.ActorResolver;
+import com.yesbee.nwtrack.shared.ApiPage;
+import com.yesbee.nwtrack.shared.Pages;
+import com.yesbee.nwtrack.users.ProcessAssignmentService;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.*;
-import org.springframework.web.bind.annotation.*;
-
+import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.*;
-import com.yesbee.nwtrack.shared.ApiPage;
-import com.yesbee.nwtrack.shared.Pages;
-import com.yesbee.nwtrack.users.ProcessAssignmentService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.*;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
 
 @RestController @RequestMapping("/api/v1/auth") @Tag(name="Authentication sessions")
 public class SessionController {
-    private final JdbcTemplate jdbc;private final ActorResolver actors;private final PasswordEncoder passwords;private final AccessTokenService tokens;private final AccessPolicy access;private final ProcessAssignmentService assignments;
-    public SessionController(JdbcTemplate jdbc,ActorResolver actors,PasswordEncoder passwords,AccessTokenService tokens,AccessPolicy access,ProcessAssignmentService assignments){this.jdbc=jdbc;this.actors=actors;this.passwords=passwords;this.tokens=tokens;this.access=access;this.assignments=assignments;}
+    private final JdbcTemplate jdbc;private final ActorResolver actors;private final PasswordEncoder passwords;private final AccessTokenService tokens;private final AccessPolicy access;private final ProcessAssignmentService assignments;private final CredentialPolicyService policy;
+    public SessionController(JdbcTemplate jdbc,ActorResolver actors,PasswordEncoder passwords,AccessTokenService tokens,AccessPolicy access,ProcessAssignmentService assignments,CredentialPolicyService policy){this.jdbc=jdbc;this.actors=actors;this.passwords=passwords;this.tokens=tokens;this.access=access;this.assignments=assignments;this.policy=policy;}
     @GetMapping("/me") public Map<String,Object> me(@AuthenticationPrincipal Jwt jwt){
         UUID id=actors.id(jwt);
-        Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,initial_password_expires_at from users where id=?",id));
+        Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,initial_password_expires_at,credential_policy_version from users where id=?",id));
+        boolean upgrade=policy.needsUpgrade((String)result.remove("credential_policy_version"));
+        result.put("credential_upgrade_required",upgrade);
+        result.put("must_change_password",Boolean.TRUE.equals(result.get("must_change_password"))||upgrade);
         result.put("status",Boolean.TRUE.equals(result.get("enabled"))?"ACTIVE":"INACTIVE");
         result.put("role",access.role(id));result.put("clientType",jwt.getClaimAsString("clientType"));
         result.put("permissions",access.effectivePermissions(id,Objects.requireNonNullElse(jwt.getClaimAsString("clientType"),"PC")));
@@ -36,21 +40,21 @@ public class SessionController {
         return result;
     }
     @PostMapping("/change-password") @Transactional
-    @io.swagger.v3.oas.annotations.Operation(summary = "Change PIN", description = "Verifies the current four-digit PIN, invalidates previous sessions and returns replacement authentication. Adopt authentication.accessToken before issuing a new refresh token and reloading the profile.")
+    @Operation(summary = "Change credential", description = "Verifies the exact current credential, invalidates previous sessions and returns replacement authentication. Adopt authentication.accessToken before issuing a new refresh token and reloading the profile.")
     public PasswordChangeResponse password(@AuthenticationPrincipal Jwt jwt,@Valid @RequestBody PasswordChange r) {
         UUID id=tokens.lockCurrent(jwt);
         String current=jdbc.queryForObject("select password_hash from users where id=?",String.class,id);
-        if(!passwords.matches(r.currentPassword(),current))throw new BadCredentialsException("Current PIN is incorrect");
-        if(passwords.matches(r.newPassword(),current))throw new IllegalArgumentException("New PIN must differ from the current PIN");
-        jdbc.update("update users set password_hash=?,must_change_password=false,initial_password_expires_at=null,credential_version=credential_version+1,updated_at=now() where id=?",passwords.encode(r.newPassword()),id);
+        if(!passwords.matches(r.currentPassword(),current))throw new BadCredentialsException("Current credential is incorrect");
+        if(passwords.matches(r.newPassword(),current))throw new IllegalArgumentException("New credential must differ from the current credential");
+        jdbc.update("update users set password_hash=?,must_change_password=false,initial_password_expires_at=null,credential_version=credential_version+1,credential_policy_version=?,updated_at=now() where id=?",passwords.encode(r.newPassword()),policy.version(),id);
         jdbc.update("update refresh_tokens set revoked_at=now() where user_id=? and revoked_at is null",id);
         return new PasswordChangeResponse(true,tokens.issue(id,jwt.getClaimAsString("clientType")));
     }
     @PostMapping("/refresh-tokens") @Transactional
     public RefreshResponse createRefresh(@AuthenticationPrincipal Jwt jwt) {
         UUID userId=tokens.lockCurrent(jwt);
-        if(Boolean.TRUE.equals(jdbc.queryForObject("select must_change_password from users where id=?",Boolean.class,userId)))
-            throw new org.springframework.security.access.AccessDeniedException("Change your initial or reset PIN first");
+        if(policy.requiresChange(userId))
+            throw new AccessDeniedException("Change your initial, reset or outdated credential first");
         String raw=randomToken(); UUID id=UUID.randomUUID();
         OffsetDateTime expires=jdbc.queryForObject("insert into refresh_tokens(id,user_id,token_hash,expires_at,client_type) values (?,?,?,now()+interval '7 days',?) returning expires_at",OffsetDateTime.class,id,userId,hash(raw),jwt.getClaimAsString("clientType"));
         return new RefreshResponse(raw,expires);
@@ -61,7 +65,7 @@ public class SessionController {
         if(sessions.isEmpty())throw new BadCredentialsException("Refresh token is invalid or expired");
         var session=sessions.getFirst();
         tokens.lockAccount(session.username());
-        if(jdbc.queryForObject("select count(*) from refresh_tokens rt join users u on u.id=rt.user_id where rt.id=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled and not u.must_change_password",Integer.class,session.id())!=1)
+        if(jdbc.queryForObject("select count(*) from refresh_tokens rt join users u on u.id=rt.user_id where rt.id=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled and not u.must_change_password",Integer.class,session.id())!=1 || policy.requiresChange(session.userId()))
             throw new BadCredentialsException("Refresh token is invalid or expired");
         return tokens.issue(session.userId(),session.clientType());
     }
@@ -70,5 +74,5 @@ public class SessionController {
     @PostMapping("/logout") public void logout(@RequestBody RefreshRequest r){jdbc.update("update refresh_tokens set revoked_at=now() where token_hash=? and revoked_at is null",hash(r.refreshToken()));}
     private String randomToken(){byte[] bytes=new byte[48];new SecureRandom().nextBytes(bytes);return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);}
     private String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
-    public record PasswordChange(@Pin String currentPassword,@Pin String newPassword){ @Override public String toString(){ return "PasswordChange[credentials=REDACTED]"; } } public record PasswordChangeResponse(boolean changed,AuthController.TokenResponse authentication){} public record RefreshRequest(@NotBlank String refreshToken){} public record RefreshResponse(String refreshToken,OffsetDateTime expiresAt){} private record SessionRow(UUID id,UUID userId,String username,String clientType){}
+    public record PasswordChange(@CredentialInput String currentPassword,@NewCredential String newPassword){ @Override public String toString(){ return "PasswordChange[credentials=REDACTED]"; } } public record PasswordChangeResponse(boolean changed,AuthController.TokenResponse authentication){} public record RefreshRequest(@NotBlank String refreshToken){} public record RefreshResponse(String refreshToken,OffsetDateTime expiresAt){} private record SessionRow(UUID id,UUID userId,String username,String clientType){}
 }

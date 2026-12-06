@@ -1,12 +1,12 @@
 package com.yesbee.nwtrack.config;
 
-import jakarta.validation.Valid;
+import com.yesbee.nwtrack.auth.CredentialInput;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.Valid;
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
-
-import java.time.Duration;
 
 @Validated
 @ConfigurationProperties("nwtrack")
@@ -20,7 +20,7 @@ public record NwTrackProperties(
             @NotBlank String issuer,
             @NotNull Duration accessTokenTtl,
             @NotBlank String bootstrapAdminUsername,
-            @com.yesbee.nwtrack.auth.Pin String bootstrapAdminPassword) {}
+            @CredentialInput String bootstrapAdminPassword) {}
 
     public record Transport(
             @NotBlank String provider,

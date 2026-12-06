@@ -16,7 +16,8 @@ public class ApiAccessConfiguration implements WebMvcConfigurer {
         registry.addInterceptor(new HandlerInterceptor(){
             @Override public boolean preHandle(HttpServletRequest request,HttpServletResponse response,Object handler) {
                 String path=UrlPathHelper.defaultInstance.getLookupPathForRequest(request);
-                if(path.equals("/api/v1/auth/login")||path.equals("/api/v1/auth/refresh")) return true;
+                if(path.equals("/api/v1/auth/login")||path.equals("/api/v1/auth/refresh")
+                        ||("GET".equals(request.getMethod())&&path.equals("/api/v1/auth/credential-policy"))) return true;
                 modules.authorize(path,request.getMethod());
                 String[] parts=path.substring("/api/v1/".length()).split("/");
                 int index=parts[0].equals("displays")?2:1;

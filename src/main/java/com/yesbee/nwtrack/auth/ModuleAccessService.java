@@ -1,6 +1,5 @@
 package com.yesbee.nwtrack.auth;
 
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import java.util.*;
@@ -8,9 +7,9 @@ import java.util.*;
 /** Desktop module grants, checked from the database on every request. */
 @Service
 public class ModuleAccessService {
-    private final JdbcTemplate jdbc;
     private final AccessPolicy access;
-    public ModuleAccessService(JdbcTemplate jdbc,AccessPolicy access){this.jdbc=jdbc;this.access=access;}
+    private final CredentialPolicyService policy;
+    public ModuleAccessService(AccessPolicy access,CredentialPolicyService policy){this.access=access;this.policy=policy;}
     public List<Map<String,Object>> forUsername(String username){
         return access.modulesForUsername(username);
     }
@@ -22,8 +21,8 @@ public class ModuleAccessService {
     public void authorize(String path,String method){
         access.session();
         if(!Set.of("/api/v1/auth/me","/api/v1/auth/change-password","/api/v1/auth/logout").contains(path)
-            &&jdbc.queryForObject("select count(*) from users where id=? and must_change_password",Integer.class,access.actor())>0)
-            throw new AccessDeniedException("Change your initial or reset PIN before using the application");
+            &&policy.requiresChange(access.actor()))
+            throw new AccessDeniedException("Change your initial, reset or outdated credential before using the application");
 
         if("PAD".equals(access.clientType())&&"STYLE_CONFIGURATOR".equals(access.role())){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");

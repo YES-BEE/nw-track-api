@@ -4,11 +4,24 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class AuthControllerTest {
+    @Test void givenIncorrectCredentialsWhenAuthenticatingThenNoInternalFailureDetailsAreExposed() {
+        var manager=mock(AuthenticationManager.class);
+        var tokens=mock(AccessTokenService.class);
+        when(tokens.lockAccount("operator1")).thenReturn(UUID.randomUUID());
+        when(manager.authenticate(any())).thenThrow(new BadCredentialsException("Internal account detail"));
+        assertThatThrownBy(()->new AuthController(manager,tokens).login(new AuthController.LoginRequest("operator1","incorrect","PC")))
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("Invalid username or credential");
+        verify(tokens,never()).issue(any(),any());
+    }
     @Test void locksAccountBeforeAuthenticationAndReturnsIssuedSession() {
         var manager=mock(AuthenticationManager.class);
         var tokens=mock(AccessTokenService.class);
