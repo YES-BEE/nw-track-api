@@ -5,7 +5,7 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** Active rules govern new credentials; old secrets are verified unchanged. */
+/** One credential mode, selected when the factory installation is bootstrapped. */
 @Service
 public class CredentialPolicyService {
     public static final int INPUT_MAX_LENGTH = 1024;
@@ -29,7 +29,8 @@ public class CredentialPolicyService {
         boolean pin = properties.credentialMode() == CredentialPolicyProperties.Mode.PIN;
         return new View(properties.credentialMode(), pin ? 4 : properties.passwordMinLength(),
                 pin ? 4 : properties.passwordMaxLength(), pin, version(), "UNICODE_CODE_POINTS", false, true,
-                new ExistingCredentialRules(1, INPUT_MAX_LENGTH, false));
+                new ExistingCredentialRules(pin ? 4 : properties.passwordMinLength(),
+                        pin ? 4 : properties.passwordMaxLength(), pin));
     }
 
     public String version() {
@@ -58,17 +59,8 @@ public class CredentialPolicyService {
         if (error != null) throw new IllegalArgumentException(error);
     }
 
-    public boolean needsUpgrade(String storedVersion) {
-        return !version().equals(storedVersion);
-    }
-
     public boolean requiresChange(UUID user) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("select must_change_password or credential_policy_version<>? from users where id=?",
-                Boolean.class, version(), user));
-    }
-
-    public boolean acceptsTokenPolicy(String tokenVersion) {
-        // V21 PIN clients may retain their original tokens during the default-mode upgrade.
-        return version().equals(tokenVersion) || (tokenVersion == null && PIN_VERSION.equals(version()));
+        return Boolean.TRUE.equals(jdbc.queryForObject("select must_change_password from users where id=?",
+                Boolean.class, user));
     }
 }

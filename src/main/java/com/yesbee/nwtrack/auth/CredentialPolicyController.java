@@ -18,7 +18,7 @@ public class CredentialPolicyController {
 
     @GetMapping
     @SecurityRequirements
-    @Operation(summary = "Discover credential rules before login", description = "Public configuration only. Top-level rules apply to new credentials; existingCredential rules apply to login and current-credential verification during transitions. No account data or secrets are returned.")
+    @Operation(summary = "Discover credential rules before login", description = "Public configuration for the factory's chosen PIN or PASSWORD mode. The same rules apply to login, current credentials and new credentials. No account data or secrets are returned.")
     public ResponseEntity<CredentialPolicyService.View> policy() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(policy.view());
     }

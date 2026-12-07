@@ -15,7 +15,7 @@ class BootstrapCredentialPolicyTest {
                 new NwTrackProperties.Transport("simulator",Duration.ofSeconds(1)));
     }
 
-    @Test void givenAnExistingAdministratorWhenSwitchingToPasswordThenTheUnusedBootstrapPinDoesNotBlockStartup() {
+    @Test void givenAnExistingAdministratorWhenStartingAgainThenTheStoredCredentialIsNotOverwritten() {
         var jdbc=mock(JdbcTemplate.class);
         var encoder=mock(PasswordEncoder.class);
         when(jdbc.queryForObject(COUNT,Integer.class)).thenReturn(1);

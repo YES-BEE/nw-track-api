@@ -1,4 +1,4 @@
-> **Credential policy V22:** PIN remains the default. PASSWORD mode, public policy discovery and controlled upgrades are documented in [Credential policy](CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
+> **Credential policy V22:** Choose PIN or PASSWORD before bootstrapping each factory. Public policy discovery and fixed-mode credential rules are documented in [Credential policy](CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
 
 # Four-digit PIN authentication (V21)
 

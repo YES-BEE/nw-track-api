@@ -1,4 +1,4 @@
-> **Credential policy V22:** PIN remains the default. PASSWORD mode, public policy discovery and controlled upgrades are documented in [Credential policy](CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
+> **Credential policy V22:** Choose PIN or PASSWORD before bootstrapping each factory. Public policy discovery and fixed-mode credential rules are documented in [Credential policy](CREDENTIAL_POLICY.md). Existing PIN clients continue working unchanged.
 
 > **PIN V21:** All roles use four-digit PINs. Initial/reset PINs do not expire. PIN changes return a replacement access token. See [the current PIN contract](PIN_AUTHENTICATION.md).
 

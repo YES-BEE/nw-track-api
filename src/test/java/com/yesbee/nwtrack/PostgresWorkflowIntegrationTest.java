@@ -79,12 +79,11 @@ class PostgresWorkflowIntegrationTest {
     @Autowired JwtEncoder tokenEncoder;
     @Autowired JwtDecoder tokenDecoder;
     private record Reply(int status,JsonNode body){}
-    @Test void givenAnExistingV21PinSessionWhenUsingDefaultPolicyThenItRemainsCompatible() throws Exception {
+    @Test void givenACredentialVersionedPinSessionWhenReadingProfileThenNoPolicyMigrationIsRequired() throws Exception {
         String current=login("admin","PC");
-        var claims=JwtClaimsSet.builder().claims(values->{
-            values.putAll(tokenDecoder.decode(current).getClaims());
-            values.remove("credentialPolicyVersion");
-        }).build();
+        var decoded=tokenDecoder.decode(current);
+        assertThat(decoded.getClaims()).containsKey("credentialVersion").doesNotContainKey("credentialPolicyVersion");
+        var claims=JwtClaimsSet.builder().claims(values->values.putAll(decoded.getClaims())).build();
         String legacy=tokenEncoder.encode(JwtEncoderParameters.from(
                 JwsHeader.with(MacAlgorithm.HS256).build(),claims)).getTokenValue();
         Reply me=call("GET","/api/v1/auth/me",null,legacy);
@@ -110,22 +109,23 @@ class PostgresWorkflowIntegrationTest {
         assertThat(spec.path("components").path("schemas").path("View").path("properties").has("processId")).isTrue();
     }
 
-    @Test void givenAnExistingPasswordWhenSwitchingBackToPinThenTheOldSecretCanBeVerifiedBeforeUpgrade() throws Exception {
-        String admin=login("admin","PC"),name="switch-to-pin-"+UUID.randomUUID();
-        Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","Returning PIN user","initialPassword","0123","role","PRODUCTION_MANAGER"),admin);
+    @Test void givenPinFactoryWhenSigningInAndChangingCredentialsThenTextPasswordsAreRejected() throws Exception {
+        String admin=login("admin","PC"),name="pin-factory-"+UUID.randomUUID();
+        Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","PIN user","initialPassword","0123","role","PRODUCTION_MANAGER"),admin);
         assertThat(created.status()).isEqualTo(200);
-        UUID id=UUID.fromString(created.body().path("id").asText());
-        String oldPassword=" an existing password ";
-        jdbc.update("update users set password_hash=?,must_change_password=false,credential_policy_version='PASSWORD:12:128:CODE_POINTS:v1' where id=?",passwords.encode(oldPassword),id);
-        Reply initial=call("POST","/api/v1/auth/login",Map.of("username",name,"password",oldPassword,"clientType","PC"),null);
+        assertThat(created.body().has("credential_upgrade_required")).isFalse();
+        assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password"," a text password ","clientType","PC"),null).status()).isEqualTo(400);
+        Reply initial=call("POST","/api/v1/auth/login",Map.of("username",name,"password","0123","clientType","PC"),null);
         assertThat(initial.status()).as(initial.body().toString()).isEqualTo(200);
         String limited=initial.body().path("accessToken").asText();
         JsonNode profile=call("GET","/api/v1/auth/me",null,limited).body();
         assertThat(profile.path("must_change_password").asBoolean()).isTrue();
-        assertThat(profile.path("credential_upgrade_required").asBoolean()).isTrue();
+        assertThat(profile.has("credential_upgrade_required")).isFalse();
         assertThat(call("GET","/api/v1/trolleys",null,limited).status()).isEqualTo(403);
         assertThat(call("POST","/api/v1/auth/refresh-tokens",null,limited).status()).isEqualTo(403);
-        Reply changed=call("POST","/api/v1/auth/change-password",Map.of("currentPassword",oldPassword,"newPassword","0482"),limited);
+        assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword"," a text password ","newPassword","0482"),limited).status()).isEqualTo(400);
+        assertThat(call("POST","/api/v1/auth/change-password",Map.of("currentPassword","0123","newPassword"," a text password "),limited).status()).isEqualTo(400);
+        Reply changed=call("POST","/api/v1/auth/change-password",Map.of("currentPassword","0123","newPassword","0482"),limited);
         assertThat(changed.status()).as(changed.body().toString()).isEqualTo(200);
         String replacement=changed.body().path("authentication").path("accessToken").asText();
         assertThat(call("GET","/api/v1/auth/me",null,limited).status()).isEqualTo(401);
@@ -1207,7 +1207,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/users",Map.of("username",name+"-other","displayName","Other","initialPassword","1234","role","PRODUCTION_MANAGER"),admin).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select count(*) from users where id=?",Integer.class,id)).isEqualTo(1);
         for(Object bad:List.of("123","12345","１２３４"," 1234",1234)) {
-            assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password",bad,"clientType","PC"),null).status()).isEqualTo(bad instanceof String ? 401 : 400);
+            assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password",bad,"clientType","PC"),null).status()).isEqualTo(400);
             assertThat(call("PUT","/api/v1/users/"+id+"/password",Map.of("temporaryPassword",bad),admin).status()).isEqualTo(400);
         }
         for(int i=0;i<6;i++)assertThat(call("POST","/api/v1/auth/login",Map.of("username",name,"password","9999","clientType","PC"),null).status()).isEqualTo(401);

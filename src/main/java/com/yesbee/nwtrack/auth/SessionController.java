@@ -28,10 +28,7 @@ public class SessionController {
     public SessionController(JdbcTemplate jdbc,ActorResolver actors,PasswordEncoder passwords,AccessTokenService tokens,AccessPolicy access,ProcessAssignmentService assignments,CredentialPolicyService policy){this.jdbc=jdbc;this.actors=actors;this.passwords=passwords;this.tokens=tokens;this.access=access;this.assignments=assignments;this.policy=policy;}
     @GetMapping("/me") public Map<String,Object> me(@AuthenticationPrincipal Jwt jwt){
         UUID id=actors.id(jwt);
-        Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,initial_password_expires_at,credential_policy_version from users where id=?",id));
-        boolean upgrade=policy.needsUpgrade((String)result.remove("credential_policy_version"));
-        result.put("credential_upgrade_required",upgrade);
-        result.put("must_change_password",Boolean.TRUE.equals(result.get("must_change_password"))||upgrade);
+        Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,initial_password_expires_at from users where id=?",id));
         result.put("status",Boolean.TRUE.equals(result.get("enabled"))?"ACTIVE":"INACTIVE");
         result.put("role",access.role(id));result.put("clientType",jwt.getClaimAsString("clientType"));
         result.put("permissions",access.effectivePermissions(id,Objects.requireNonNullElse(jwt.getClaimAsString("clientType"),"PC")));
@@ -46,7 +43,7 @@ public class SessionController {
         String current=jdbc.queryForObject("select password_hash from users where id=?",String.class,id);
         if(!passwords.matches(r.currentPassword(),current))throw new BadCredentialsException("Current credential is incorrect");
         if(passwords.matches(r.newPassword(),current))throw new IllegalArgumentException("New credential must differ from the current credential");
-        jdbc.update("update users set password_hash=?,must_change_password=false,initial_password_expires_at=null,credential_version=credential_version+1,credential_policy_version=?,updated_at=now() where id=?",passwords.encode(r.newPassword()),policy.version(),id);
+        jdbc.update("update users set password_hash=?,must_change_password=false,initial_password_expires_at=null,credential_version=credential_version+1,updated_at=now() where id=?",passwords.encode(r.newPassword()),id);
         jdbc.update("update refresh_tokens set revoked_at=now() where user_id=? and revoked_at is null",id);
         return new PasswordChangeResponse(true,tokens.issue(id,jwt.getClaimAsString("clientType")));
     }
@@ -54,7 +51,7 @@ public class SessionController {
     public RefreshResponse createRefresh(@AuthenticationPrincipal Jwt jwt) {
         UUID userId=tokens.lockCurrent(jwt);
         if(policy.requiresChange(userId))
-            throw new AccessDeniedException("Change your initial, reset or outdated credential first");
+            throw new AccessDeniedException("Change your initial or reset credential first");
         String raw=randomToken(); UUID id=UUID.randomUUID();
         OffsetDateTime expires=jdbc.queryForObject("insert into refresh_tokens(id,user_id,token_hash,expires_at,client_type) values (?,?,?,now()+interval '7 days',?) returning expires_at",OffsetDateTime.class,id,userId,hash(raw),jwt.getClaimAsString("clientType"));
         return new RefreshResponse(raw,expires);

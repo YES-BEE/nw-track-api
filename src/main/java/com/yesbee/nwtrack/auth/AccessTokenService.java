@@ -17,12 +17,10 @@ public class AccessTokenService {
     private final NwTrackProperties properties;
     private final AccessPolicy access;
     private final ProcessAssignmentService assignments;
-    private final CredentialPolicyService policy;
 
     public AccessTokenService(JdbcTemplate jdbc, JwtEncoder encoder, NwTrackProperties properties,
-            AccessPolicy access, ProcessAssignmentService assignments, CredentialPolicyService policy) {
+            AccessPolicy access, ProcessAssignmentService assignments) {
         this.jdbc=jdbc; this.encoder=encoder; this.properties=properties; this.access=access; this.assignments=assignments;
-        this.policy=policy;
     }
 
     // Call inside the credential operation's transaction, before checking its hash.
@@ -41,7 +39,6 @@ public class AccessTokenService {
         var claims = JwtClaimsSet.builder().issuer(properties.security().issuer()).issuedAt(now)
                 .expiresAt(now.plus(properties.security().accessTokenTtl())).subject(username)
                 .claim("accountId",userId.toString()).claim("credentialVersion",((Number)row.get("credential_version")).longValue())
-                .claim("credentialPolicyVersion",policy.version())
                 .claim("roles",roles).claim("clientType",clientType).build();
         String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(),claims)).getTokenValue();
         return new AuthController.TokenResponse(token,"Bearer",properties.security().accessTokenTtl().toSeconds(),
