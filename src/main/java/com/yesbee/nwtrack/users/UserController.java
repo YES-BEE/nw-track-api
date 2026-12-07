@@ -1,6 +1,5 @@
 package com.yesbee.nwtrack.users;
 
-import com.yesbee.nwtrack.auth.CredentialPolicyService;
 import com.yesbee.nwtrack.auth.NewCredential;
 import com.yesbee.nwtrack.shared.ApiPage;
 import com.yesbee.nwtrack.shared.Pages;
@@ -18,21 +17,17 @@ import org.springframework.web.bind.annotation.*;
 public class UserController {
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwords;
-    private final CredentialPolicyService policy;
     private final ProcessAssignmentService assignments;
-    public UserController(JdbcTemplate jdbc,PasswordEncoder passwords,ProcessAssignmentService assignments,CredentialPolicyService policy){this.jdbc=jdbc;this.passwords=passwords;this.assignments=assignments;this.policy=policy;}
+    public UserController(JdbcTemplate jdbc,PasswordEncoder passwords,ProcessAssignmentService assignments){this.jdbc=jdbc;this.passwords=passwords;this.assignments=assignments;}
 
     @PostMapping @Transactional public Map<String,Object> create(@Valid @RequestBody CreateUser r){
         UUID id=UUID.randomUUID();
-        jdbc.update("insert into users(id,username,display_name,password_hash,enabled,must_change_password,credential_policy_version) values (?,?,?,?,?,true,?)",id,r.username().trim(),r.displayName().trim(),passwords.encode(r.initialPassword()),r.status()==null||r.status()==UserStatus.ACTIVE,policy.version());
+        jdbc.update("insert into users(id,username,display_name,password_hash,enabled,must_change_password) values (?,?,?,?,?,true)",id,r.username().trim(),r.displayName().trim(),passwords.encode(r.initialPassword()),r.status()==null||r.status()==UserStatus.ACTIVE);
         setRole(id,r.role());assignments.replace(id,r.processAssignments());return get(id);
     }
     @GetMapping public ApiPage<Map<String,Object>> list(){return Pages.query(jdbc,"select u.id,u.username,u.display_name,u.enabled,case when u.enabled then 'ACTIVE' else 'INACTIVE' end status,r.code role from users u left join user_roles ur on ur.user_id=u.id left join roles r on r.id=ur.role_id order by u.username,u.id").map(row->get((UUID)row.get("id")));}
     @GetMapping("/{id}") public Map<String,Object> get(@PathVariable UUID id){
-        Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,created_at,initial_password_expires_at,credential_policy_version from users where id=?",id));
-        boolean upgrade=policy.needsUpgrade((String)result.remove("credential_policy_version"));
-        result.put("credential_upgrade_required",upgrade);
-        result.put("must_change_password",Boolean.TRUE.equals(result.get("must_change_password"))||upgrade);
+        Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,created_at,initial_password_expires_at from users where id=?",id));
         result.put("status",Boolean.TRUE.equals(result.get("enabled"))?"ACTIVE":"INACTIVE");
         result.put("role",jdbc.queryForList("select r.code from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?",String.class,id).stream().findFirst().orElse(null));
         result.put("processAssignments",assignments.list(id));return result;
@@ -48,7 +43,7 @@ public class UserController {
     @PutMapping("/{id}/password") @Transactional public Map<String,Object> resetPassword(@PathVariable UUID id,@Valid @RequestBody PasswordReset r){
         String current=jdbc.queryForObject("select password_hash from users where id=? for update",String.class,id);
         if(passwords.matches(r.temporaryPassword(),current))throw new IllegalArgumentException("New credential must differ from the current credential");
-        jdbc.update("update users set password_hash=?,must_change_password=true,initial_password_expires_at=null,credential_version=credential_version+1,credential_policy_version=?,updated_at=now() where id=?",passwords.encode(r.temporaryPassword()),policy.version(),id);
+        jdbc.update("update users set password_hash=?,must_change_password=true,initial_password_expires_at=null,credential_version=credential_version+1,updated_at=now() where id=?",passwords.encode(r.temporaryPassword()),id);
         revoke(id);return get(id);
     }
     private void revoke(UUID id){jdbc.update("update refresh_tokens set revoked_at=now() where user_id=? and revoked_at is null",id);}

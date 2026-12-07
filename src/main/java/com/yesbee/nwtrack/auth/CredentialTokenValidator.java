@@ -10,14 +10,12 @@ import java.util.UUID;
 @Component
 public class CredentialTokenValidator implements OAuth2TokenValidator<Jwt> {
     private final JdbcTemplate jdbc;
-    private final CredentialPolicyService policy;
-    public CredentialTokenValidator(JdbcTemplate jdbc, CredentialPolicyService policy) { this.jdbc=jdbc; this.policy=policy; }
+    public CredentialTokenValidator(JdbcTemplate jdbc) { this.jdbc=jdbc; }
 
     @Override public OAuth2TokenValidatorResult validate(Jwt token) {
         Object version = token.getClaims().get("credentialVersion");
         String account = token.getClaimAsString("accountId");
-        if (version instanceof Number number && account != null && token.getSubject() != null
-                && policy.acceptsTokenPolicy(token.getClaimAsString("credentialPolicyVersion"))) {
+        if (version instanceof Number number && account != null && token.getSubject() != null) {
             try {
                 UUID id=UUID.fromString(account);
                 Integer matches = jdbc.queryForObject("select count(*) from users where id=? and lower(username)=lower(?) and enabled and credential_version=?",

@@ -37,7 +37,7 @@ class WebSocketCredentialPolicyTest {
         return captured.getValue();
     }
 
-    @Test void givenPendingCredentialUpgradeWhenSubscribingThenLiveDataCannotBypassTheGate() {
+    @Test void givenAnInitialOrResetCredentialWhenSubscribingThenLiveDataRequiresTheMandatoryChange() {
         var access=mock(AccessPolicy.class);var jdbc=mock(JdbcTemplate.class);var credentials=mock(CredentialPolicyService.class);
         UUID user=UUID.randomUUID();
         when(jdbc.queryForObject("select id from users where lower(username)=lower(?) and enabled",UUID.class,"operator")).thenReturn(user);

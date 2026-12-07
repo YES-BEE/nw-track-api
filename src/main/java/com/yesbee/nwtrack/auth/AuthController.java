@@ -26,7 +26,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Log in with an existing credential", description = "Verifies the exact existing PIN/password string for PC or PAD. Credentials created under another policy can authenticate but require an upgrade before application access.")
+    @Operation(summary = "Log in with the configured credential mode", description = "Verifies a credential matching the PIN or PASSWORD rules selected when the factory installation was bootstrapped. Initial/reset accounts must change their credential before application access.")
     @Transactional
     public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         var account = tokens.lockAccount(request.username());

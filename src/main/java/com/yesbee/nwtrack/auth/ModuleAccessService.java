@@ -22,7 +22,7 @@ public class ModuleAccessService {
         access.session();
         if(!Set.of("/api/v1/auth/me","/api/v1/auth/change-password","/api/v1/auth/logout").contains(path)
             &&policy.requiresChange(access.actor()))
-            throw new AccessDeniedException("Change your initial, reset or outdated credential before using the application");
+            throw new AccessDeniedException("Change your initial or reset credential before using the application");
 
         if("PAD".equals(access.clientType())&&"STYLE_CONFIGURATOR".equals(access.role())){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");

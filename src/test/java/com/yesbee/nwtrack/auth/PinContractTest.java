@@ -1,10 +1,11 @@
 package com.yesbee.nwtrack.auth;
 
 import org.junit.jupiter.api.Test;
+import jakarta.validation.ConstraintValidatorContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.*;
 
 class PinContractTest {
     private CredentialPolicyService policy(CredentialPolicyProperties.Mode mode) {
@@ -31,24 +32,25 @@ class PinContractTest {
         assertThat(policy.view().digitsOnly()).isFalse();
     }
 
-    @Test void givenExistingSecretsWhenAuthenticatingDuringTransitionsThenEnrollmentRulesAreNotApplied() {
-        assertThat(CredentialPolicyService.validInput("0123")).isTrue();
-        assertThat(CredentialPolicyService.validInput(" an existing password ")).isTrue();
-        assertThat(CredentialPolicyService.validInput("x".repeat(1025))).isFalse();
-        assertThat(CredentialPolicyService.validInput(null)).isFalse();
+    @Test void givenFactoryModeWhenValidatingLoginAndCurrentCredentialsThenTheSelectedRulesAreRequired() {
+        var context=mock(ConstraintValidatorContext.class);
+        when(context.buildConstraintViolationWithTemplate(anyString()))
+                .thenReturn(mock(ConstraintValidatorContext.ConstraintViolationBuilder.class));
+        var pin=new CredentialInputValidator(policy(CredentialPolicyProperties.Mode.PIN));
+        var password=new CredentialInputValidator(policy(CredentialPolicyProperties.Mode.PASSWORD));
+        assertThat(pin.isValid("0123",context)).isTrue();
+        assertThat(pin.isValid(" an existing password ",context)).isFalse();
+        assertThat(password.isValid("0123",context)).isFalse();
+        assertThat(password.isValid(" exact password ",context)).isTrue();
+        assertThat(password.isValid("x".repeat(129),context)).isFalse();
     }
 
-    @Test void givenPolicyChangesWhenComparingVersionsThenStaleCredentialsAndSessionsRequireUpgrade() {
-        var pin=policy(CredentialPolicyProperties.Mode.PIN);
-        var password=policy(CredentialPolicyProperties.Mode.PASSWORD);
-        assertThat(pin.needsUpgrade(CredentialPolicyService.PIN_VERSION)).isFalse();
-        assertThat(password.needsUpgrade(CredentialPolicyService.PIN_VERSION)).isTrue();
-        assertThat(pin.needsUpgrade(password.version())).isTrue();
-        assertThat(pin.acceptsTokenPolicy(null)).isTrue();
-        assertThat(password.acceptsTokenPolicy(null)).isFalse();
-        assertThat(password.acceptsTokenPolicy(pin.version())).isFalse();
-        var stricter=new CredentialPolicyService(new CredentialPolicyProperties(CredentialPolicyProperties.Mode.PASSWORD,16,128),mock(JdbcTemplate.class));
-        assertThat(stricter.needsUpgrade(password.version())).isTrue();
-        assertThat(stricter.acceptsTokenPolicy(password.version())).isFalse();
+    @Test void givenFactoryModeWhenPublishingRulesThenExistingAndNewCredentialRulesMatch() {
+        for(var mode:CredentialPolicyProperties.Mode.values()) {
+            var view=policy(mode).view();
+            assertThat(view.existingCredential().minLength()).isEqualTo(view.minLength());
+            assertThat(view.existingCredential().maxLength()).isEqualTo(view.maxLength());
+            assertThat(view.existingCredential().digitsOnly()).isEqualTo(view.digitsOnly());
+        }
     }
 }

@@ -16,7 +16,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Constraint(validatedBy = CredentialInputValidator.class)
 @JacksonAnnotationsInside
 @JsonDeserialize(using = CredentialStringDeserializer.class)
-@Schema(type = "string", description = "Exact existing credential string. Active enrollment rules do not restrict login or current credentials during policy transitions.")
+@Schema(type = "string", description = "Exact credential string matching the factory's configured PIN or PASSWORD rules. Whitespace and leading zeros are preserved.")
 public @interface CredentialInput {
     String message() default "Enter a nonblank credential of at most 1024 characters.";
     Class<?>[] groups() default {};

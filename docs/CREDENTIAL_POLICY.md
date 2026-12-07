@@ -1,11 +1,8 @@
-# Configurable credential policy (V22)
+# Factory credential configuration
 
-This API-only change retains PIN as the default. The existing portal and app
-continue using their current login, initial/reset PIN and replacement-token flows.
-They do not need to call the new endpoint while PIN remains selected. Password
-mode must wait until clients can accept text credentials and handle upgrades.
-
-## Configuration
+Choose one credential mode before bootstrapping a fresh factory installation.
+The mode applies to every role and to login, user creation, administrator reset,
+and both values on the self-service change form. PIN is the default.
 
 ```dotenv
 AUTH_CREDENTIAL_MODE=PIN
@@ -13,37 +10,34 @@ AUTH_PASSWORD_MIN_LENGTH=12
 AUTH_PASSWORD_MAX_LENGTH=128
 ```
 
-`AUTH_CREDENTIAL_MODE` supports PIN and PASSWORD for all roles in a deployment.
-PIN always means four ASCII digits, preserving leading zeros. PASSWORD defaults
-to 12–128 Unicode code points, with no character composition requirement. The
-minimum and maximum are configurable from 1 to 1024; minimum must not exceed
-maximum. Invalid configuration prevents startup. Use the defaults unless you
-have explicitly chosen different password requirements.
+Use `PIN` for exactly four ASCII digits, including leading zeros. Use `PASSWORD`
+for text credentials with the configured bounds (12–128 Unicode code points by
+default). Password bounds may be configured from 1 to 1024, with minimum no
+greater than maximum. Invalid configuration prevents startup.
 
-Credentials must be nonblank JSON strings. Leading/trailing whitespace and Unicode
-are preserved exactly: no trimming, normalization, conversion to numbers or
-truncation. All-whitespace strings are rejected. A hard limit of 1024 code points
-applies to existing credential input. PIN enrollment rejects non-ASCII digits.
+PIN factories use PINs throughout. PASSWORD factories use passwords throughout.
+There is no PIN-to-password or password-to-PIN account conversion, policy-upgrade
+workflow, per-account policy tracking, or upgrade-triggered login restriction.
+Keep the selected configuration for that installation; changing the setting later
+does not convert stored credential hashes.
 
-The API repository's Compose file forwards these variables. Its Windows/Linux
-launchers generate a PIN by default or a random password fitting the selected
-bounds when these environment variables are set before first initialization.
-They preserve existing runtime files. Keep `BOOTSTRAP_ADMIN_PASSWORD` as the
-bootstrap credential key; database passwords and JWT secrets remain separate.
-Bootstrap validates the active enrollment rules only when creating a new NW
-account. An existing NW account is never reset by changing the environment key.
+## Factory bootstrap
 
-## Anonymous discovery before login
+Compose forwards the three settings to the API. Configure them before first
+initialization; Windows/Linux launchers generate a matching bootstrap credential.
+The environment key remains `BOOTSTRAP_ADMIN_PASSWORD` in either mode. Database
+passwords and JWT secrets are separate settings.
 
-```http
-GET /api/v1/auth/credential-policy
-```
+Bootstrap creates the NW account when none exists and validates its credential
+against the selected mode. Restarting an installed factory does not reset or
+overwrite its existing administrator. New/reset accounts must change their initial
+credential once; that change stays within the selected mode. Credentials do not
+expire and accounts are not deleted because of credential age.
 
-Send this request without an Authorization header. Only this exact GET route is
-public; existing application access checks remain in force. The response is
-`Cache-Control: no-store` and contains configuration only, not users, account
-status/counts, tokens, hashes or bootstrap credentials. Existing LAN/VPN and CORS
-restrictions still apply.
+## Public policy discovery
+
+GET `/api/v1/auth/credential-policy` requires no Authorization header. It returns
+configuration only, with `Cache-Control: no-store`; LAN/VPN and CORS rules still apply.
 
 Default response:
 
@@ -58,88 +52,54 @@ Default response:
   "blankAllowed": false,
   "preserveWhitespace": true,
   "existingCredential": {
-    "minLength": 1,
-    "maxLength": 1024,
-    "digitsOnly": false
+    "minLength": 4,
+    "maxLength": 4,
+    "digitsOnly": true
   }
 }
 ```
 
-Top-level length/digit rules apply to **new** credentials: user creation,
-administrator reset, the new value on self-service change, and new bootstrap
-accounts. `existingCredential` rules apply to login and the current value on a
-change form. A wrong existing secret returns 401; a malformed JSON type, blank or
-oversized credential returns 400. New-credential policy violations return the
-existing `VALIDATION_FAILED` Problem Detail with the same field names as before.
+`existingCredential` mirrors the top-level rules for login and current-credential
+fields. `policyVersion` is configuration metadata for clients, not a user upgrade
+version or JWT claim. No `credential_upgrade_required` field is returned.
 
-Do not apply enrollment rules to login or the current-credential field. During a
-PIN-to-password transition the current value may still be four digits; during a
-password-to-PIN transition it may still be a long password. A future client must
-allow text input for these existing-credential fields, even when the new mode is
-PIN. In JavaScript count code points with `Array.from(value).length`; in Dart use
-`value.runes.length`, not UTF-16 string length, for password length validation.
+Send credentials as JSON strings. Preserve whitespace, Unicode and leading zeros
+exactly; do not trim, normalize, convert to numbers or truncate. All-whitespace
+credentials are rejected. Count Unicode code points with `Array.from(value).length`
+in JavaScript and `value.runes.length` in Dart. Malformed types and values outside
+the selected mode return 400; a correctly formatted but incorrect secret returns 401.
 
-`policyVersion` is an opaque deterministic identifier, not an integer or a secret.
-Mode, relevant bounds or rule revisions change it. Fetch before login/credential
-forms and on restart rather than silently assuming a policy on a network failure.
-The API always validates submitted credentials independently of client checks.
+## Existing API contracts
 
-## Existing contracts and accounts
-
-All existing paths and string field names are retained:
-
-| Operation | API / credential fields |
+| Action | API and credential fields |
 | --- | --- |
-| Login | POST `/auth/login`: `password` |
-| Create user | POST `/users`: `initialPassword` |
-| Administrator reset | PUT `/users/{id}/password`: `temporaryPassword` |
-| Self-service change | POST `/auth/change-password`: `currentPassword`, `newPassword` |
-| Profile update | PUT `/users/{id}`; does not change the credential |
+| Login | POST `/api/v1/auth/login`: `password` |
+| Create user | POST `/api/v1/users`: `initialPassword` |
+| Administrator reset | PUT `/api/v1/users/{id}/password`: `temporaryPassword` |
+| Self-service change | POST `/api/v1/auth/change-password`: `currentPassword`, `newPassword` |
 
-Paths above are relative to `/api/v1`. Argon2 hashing, account permissions, repeat-
-credential rejection, mandatory initial/reset changes and token replacement remain
-in place. There is no credential expiry, deletion scheduler or new account lockout.
+Profile edits do not change credentials. Existing role/channel permissions, Argon2
+hashing and rejection of a repeated credential remain in place.
 
-V22 adds `users.credential_policy_version`. Existing rows default to the prior PIN
-policy, preserving hashes, identities, assignments and operational history. Every
-new/reset/changed credential records the active version. No hash conversion or
-database reset occurs. Normal profile updates never mark a credential as upgraded.
+`must_change_password` indicates only a mandatory initial/reset credential change.
+Until it clears, an account may read its profile, change the credential or log out;
+application access, refresh-token issuance and live subscriptions are blocked.
 
-## Switching modes or password bounds
+Changing/resetting a credential increments `credential_version` and revokes refresh
+tokens. Access tokens carry `credentialVersion`, which invalidates previous bearer
+tokens immediately. Successful self-service changes return
+`{changed:true,authentication:{...}}`. Save the replacement authentication, clear
+the previous refresh token, obtain a new refresh token and reload `/auth/me`.
+Retry failed session setup without replaying the credential mutation. If its
+response is lost, sign in with the new credential.
 
-1. Deploy policy-aware clients before enabling PASSWORD or transitioning users
-   with old text passwords back to PIN. Current PIN-only clients remain unchanged.
-2. Change the environment configuration and restart all API instances consistently.
-   This is a deployment setting, not an account-specific mode or live admin toggle.
-3. Existing users authenticate with their exact stored credential. `/auth/me` and
-   user details report `credential_upgrade_required=true` for a mismatched version
-   and derive `must_change_password=true` for compatibility with existing gates.
-4. Those accounts can only read their profile, change the credential or log out.
-   Application access and refresh-token issuance/renewal remain blocked until the
-   change succeeds; live subscriptions enforce the same gate. Administrators can also reset credentials through the existing
-   authorized endpoint; reset values use the active enrollment policy.
-5. A successful change records the active policy, increments the credential version,
-   revokes refresh tokens and returns `{changed:true,authentication:{...}}`. Adopt
-   the replacement access token, obtain a new refresh token and reload the profile.
+## Database compatibility and verification
 
-New JWTs include `credentialPolicyVersion`; tokens stamped with a different active
-policy are rejected. V21 tokens without this claim remain accepted only under the
-default PIN policy, subject to the existing account/credential-version checks.
-Legacy refresh tokens cannot bypass the upgrade gate. Changing password bounds
-conservatively requires a credential change because hash data cannot reveal the
-existing secret's length. A lost mutation response still requires signing in with
-the new credential; never automatically replay credential changes.
+V22 is retained unchanged because it is already applied to the local database.
+Its legacy `users.credential_policy_version` column is unused: application code
+does not read, write or compare it. No new migration or database reset is needed.
+Retaining the historical file avoids a Flyway missing-migration/checksum failure.
 
-The `nw-track-deployment` package forwards these three settings and generates a
-matching bootstrap credential on Windows and Linux. It preserves existing runtime
-files and defaults to PIN when settings are absent. Before enabling PASSWORD,
-deploy an API image containing this policy support and V22, plus policy-aware
-portal and app releases. Deploy policy settings consistently across instances.
-
-## Verification
-
-BDD covers anonymous discovery, no secrets in metadata, default PIN and V21-token
-compatibility, password creation/reset, exact whitespace, Unicode lengths, invalid
-configuration, both transition directions, mandatory upgrades, stale access tokens,
-legacy refresh restrictions, and the existing production workflows. The Postman
-collection includes an explicit no-auth discovery request.
+Tests cover fresh PIN and PASSWORD installations, bootstrap validation, matching
+login/current/new credential rules, mandatory initial/reset changes, whitespace and
+Unicode handling, replacement tokens, stale-session rejection and normal workflows.
