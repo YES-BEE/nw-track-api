@@ -71,7 +71,7 @@ public class ProductionController {
     private static final String LOT_SELECT="select l.id,l.style_id,s.style_number,l.lot_number,l.quantity,l.status,l.current_route_sequence,l.current_location_type,l.current_location_id,(select sl.code from storage_locations sl where l.current_location_type='STORAGE' and sl.id=l.current_location_id) storage_unit_code,l.created_at,l.completed_at,l.version,(select a.trolley_id from lot_trolley_assignments a where a.lot_id=l.id and a.released_at is null) trolley_id,(select t.code from lot_trolley_assignments a join trolleys t on t.id=a.trolley_id where a.lot_id=l.id and a.released_at is null) trolley_code from lots l join styles s on s.id=l.style_id";
     private void validateProcesses(List<UUID> ids){
         if(ids==null)return;
-        if(ids.contains(null)||new HashSet<>(ids).size()!=ids.size())throw new IllegalArgumentException("Process IDs must be unique and non-null");
+        if(ids.contains(null))throw new IllegalArgumentException("Process IDs must be non-null");
         for(UUID process:ids){
             jdbc.queryForObject("select p.id from processes p join stations s on s.id=p.station_id where p.id=? and p.active and s.active",UUID.class,process);
             if(!access.role().equals("STYLE_CONFIGURATOR"))access.readProcess(process);
