@@ -16,6 +16,51 @@
              },
     "item":  [
 {
+    "name": "Custom role PAD workflows",
+    "item": [
+        {
+            "name": "Create custom Process Execution role",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/access-roles"
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"name\": \"Factory Process Execution role\",\n  \"modules\": [],\n  \"pcAccess\": false,\n  \"padAccess\": true,\n  \"padWorkflow\": \"PROCESS_EXECUTION\"\n}"
+                },
+                "description": "Uses the selected PAD workflow. Process Execution requires no Portal modules; Preparation and Dispatch requires exactly all six listed modules. Custom PAD permissions are derived by the server."
+            }
+        },
+        {
+            "name": "Create custom Preparation and Dispatch role",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/access-roles"
+                },
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"name\": \"Factory Preparation and Dispatch role\",\n  \"modules\": [\n    \"newstyle\",\n    \"lots\",\n    \"process\",\n    \"tags\",\n    \"storage\",\n    \"trolleys\"\n  ],\n  \"pcAccess\": true,\n  \"padAccess\": true,\n  \"padWorkflow\": \"PREPARATION_DISPATCH\"\n}"
+                },
+                "description": "Uses the selected PAD workflow. Process Execution requires no Portal modules; Preparation and Dispatch requires exactly all six listed modules. Custom PAD permissions are derived by the server."
+            }
+        }
+    ]
+},
+{
     "name": "UAT-002 role management",
     "item": [
         {

@@ -24,7 +24,7 @@ public class ModuleAccessService {
             &&policy.requiresChange(access.actor()))
             throw new AccessDeniedException("Change your initial or reset credential before using the application");
 
-        if("PAD".equals(access.clientType())&&"STYLE_CONFIGURATOR".equals(access.role())){
+        if("PAD".equals(access.clientType())&&access.styleConfigurator()){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");
             boolean assets=method.equals("GET")&&(path.matches("/api/v1/(?:trolleys|stations|processes|machines|storage-units|storage-locations)(?:/[^/]+)?"));
             if(tags||(assets&&!path.equals("/api/v1/trolleys/available"))){requireAny("tags");return;}
@@ -43,7 +43,7 @@ public class ModuleAccessService {
         if("PC".equals(access.clientType())&&lotManagementPath(path)){
             requireAny("lots");return;
         }
-        if("PC".equals(access.clientType())&&"STYLE_CONFIGURATOR".equals(access.role())
+        if("PC".equals(access.clientType())&&access.styleConfigurator()
             &&method.equals("POST")&&path.matches("/api/v1/styles/[^/]+/release")){
             requireAny("newstyle");return; // The resource interceptor enforces style ownership.
         }
@@ -71,7 +71,7 @@ public class ModuleAccessService {
             requireAny("storage");return;
         }
         if(path.startsWith("/api/v1/styles")){
-            boolean creator=access.role().equals("STYLE_CONFIGURATOR")||(!has("styles")&&has("newstyle"));
+            boolean creator=access.styleConfigurator()||(!has("styles")&&has("newstyle"));
             if(creator){
                 requireAny("newstyle");
                 if(!(method.equals("POST")&&path.equals("/api/v1/styles"))

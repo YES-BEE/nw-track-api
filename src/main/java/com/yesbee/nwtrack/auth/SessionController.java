@@ -31,7 +31,7 @@ public class SessionController {
         UUID id=actors.id(jwt);
         Map<String,Object> result=new LinkedHashMap<>(jdbc.queryForMap("select id,username,display_name,enabled,must_change_password,initial_password_expires_at from users where id=?",id));
         result.put("status",Boolean.TRUE.equals(result.get("enabled"))?"ACTIVE":"INACTIVE");
-        result.put("role",access.role(id));result.put("clientType",jwt.getClaimAsString("clientType"));
+        result.put("padWorkflow",access.padWorkflow(id));result.put("role",access.role(id));result.put("clientType",jwt.getClaimAsString("clientType"));
         result.put("permissions",access.effectivePermissions(id,Objects.requireNonNullElse(jwt.getClaimAsString("clientType"),"PC")));
         result.put("processAssignments",assignments.list(id));
         result.put("stationAssignments",assignments.stations(id));
