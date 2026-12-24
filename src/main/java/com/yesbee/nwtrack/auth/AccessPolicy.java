@@ -59,6 +59,7 @@ public class AccessPolicy {
     }
     public void asset(String type,UUID id){
         if(padTagManager())return;
+        if("TROLLEY".equalsIgnoreCase(type)&&pcStyleConfigurator()&&hasModule("tags")&&hasModule("trolleys"))return;
         switch(type.toUpperCase(Locale.ROOT)){
             case "PROCESS" -> readProcess(id);
             case "MACHINE" -> readProcess(jdbc.queryForObject("select process_id from machines where id=?",UUID.class,id));

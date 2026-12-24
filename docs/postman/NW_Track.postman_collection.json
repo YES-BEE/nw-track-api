@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "181 normal requests in 29 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "200 manual requests in 31 folders. Collections normally return {items,page,size,totalElements}; read-only lot lookup returns {items} and allocation preview returns its calculated plan. No scripts or automatic ID/token capture. Discover /auth/credential-policy before login, change initial/reset credentials, and copy tokens and resource UUIDs manually. Local changes include V27 fixed style units, decimal kg/whole pieces, four allocation modes, production groups, recorded lot journey and read-only lookup; corrected Style Configurator trolley-tag and atomic PAD Link & Dispatch access; automatic Station 0 bootstrap; current assigned Process Execution work for accounts/assignments created after dispatch. The UI label Style Name still uses styleNumber in API commands. See docs/postman/README.md, CUSTOM_ROLE_PAD_WORKFLOWS.md and the role/credential guides. Examples are alternative flows: choose the proper role, PC/PAD login and matching style unit before sending writes.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,6 +15,916 @@
                             ]
              },
     "item":  [
+{
+    "name": "Lot allocation and journey",
+    "description": "V27 unit-aware allocation examples and the shared recorded journey. Use a PC token for calculations and creation. Read-only lot lookup/journey also support authorized PAD sessions. Each example is an alternative manual request, not a collection runner sequence.",
+    "item": [
+        {
+            "name": "Preview full lots plus remainder",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-allocations",
+                        "preview"
+                    ]
+                },
+                "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"FULL_REMAINDER\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": [
+                {
+                    "name": "Allocation preview",
+                    "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-allocations",
+                                "preview"
+                            ]
+                        },
+                        "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"FULL_REMAINDER\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"FULL_REMAINDER\",\n  \"quantities\": [\n    100,\n    100,\n    100,\n    100,\n    100,\n    50\n  ],\n  \"lotCount\": 6,\n  \"allocatedQuantity\": 550,\n  \"unallocatedQuantity\": 0,\n  \"valid\": true\n}"
+                }
+            ]
+        },
+        {
+            "name": "Preview equal kg distribution",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-allocations",
+                        "preview"
+                    ]
+                },
+                "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"EQUAL\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": [
+                {
+                    "name": "Allocation preview",
+                    "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-allocations",
+                                "preview"
+                            ]
+                        },
+                        "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"EQUAL\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"EQUAL\",\n  \"quantities\": [\n    91.67,\n    91.67,\n    91.67,\n    91.67,\n    91.66,\n    91.66\n  ],\n  \"lotCount\": 6,\n  \"allocatedQuantity\": 550,\n  \"unallocatedQuantity\": 0,\n  \"valid\": true\n}"
+                }
+            ]
+        },
+        {
+            "name": "Preview fewer larger lots",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-allocations",
+                        "preview"
+                    ]
+                },
+                "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"REDISTRIBUTE\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": [
+                {
+                    "name": "Allocation preview",
+                    "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-allocations",
+                                "preview"
+                            ]
+                        },
+                        "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"REDISTRIBUTE\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"REDISTRIBUTE\",\n  \"quantities\": [\n    110,\n    110,\n    110,\n    110,\n    110\n  ],\n  \"lotCount\": 5,\n  \"allocatedQuantity\": 550,\n  \"unallocatedQuantity\": 0,\n  \"valid\": true\n}"
+                }
+            ]
+        },
+        {
+            "name": "Preview manual lot quantities",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-allocations",
+                        "preview"
+                    ]
+                },
+                "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"MANUAL\",\n  \"quantities\": [\n    200,\n    200,\n    150\n  ]\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": [
+                {
+                    "name": "Allocation preview",
+                    "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-allocations",
+                                "preview"
+                            ]
+                        },
+                        "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"MANUAL\",\n  \"quantities\": [\n    200,\n    200,\n    150\n  ]\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"MANUAL\",\n  \"quantities\": [\n    200,\n    200,\n    150\n  ],\n  \"lotCount\": 3,\n  \"allocatedQuantity\": 550,\n  \"unallocatedQuantity\": 0,\n  \"valid\": true\n}"
+                }
+            ]
+        },
+        {
+            "name": "Preview equal whole-piece distribution",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-allocations",
+                        "preview"
+                    ]
+                },
+                "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"quantityUnit\": \"PIECES\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"EQUAL\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": [
+                {
+                    "name": "Allocation preview",
+                    "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-allocations",
+                                "preview"
+                            ]
+                        },
+                        "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"quantityUnit\": \"PIECES\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"EQUAL\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"quantityUnit\": \"PIECES\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"EQUAL\",\n  \"quantities\": [\n    92,\n    92,\n    92,\n    92,\n    91,\n    91\n  ],\n  \"lotCount\": 6,\n  \"allocatedQuantity\": 550,\n  \"unallocatedQuantity\": 0,\n  \"valid\": true\n}"
+                }
+            ]
+        },
+        {
+            "name": "Preview manual draft with an unallocated remainder",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-allocations",
+                        "preview"
+                    ]
+                },
+                "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"MANUAL\",\n  \"quantities\": [\n    200,\n    200,\n    100\n  ]\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": [
+                {
+                    "name": "Allocation preview",
+                    "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-allocations/preview",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-allocations",
+                                "preview"
+                            ]
+                        },
+                        "description": "PC access with Lots, Styles or New Style module. Calculation only: no style or lot is written. Target size is an input, not a capacity limit. Units are KG (two decimal places) or PIECES (whole numbers), all quantities positive, at most 1000 lots. Preview may return valid=false for an unbalanced manual draft; creation requires valid=true and an exact sum.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"MANUAL\",\n  \"quantities\": [\n    200,\n    200,\n    100\n  ]\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"quantityUnit\": \"KG\",\n  \"totalQuantity\": 550,\n  \"targetLotSize\": 100,\n  \"mode\": \"MANUAL\",\n  \"quantities\": [\n    200,\n    200,\n    100\n  ],\n  \"lotCount\": 3,\n  \"allocatedQuantity\": 500,\n  \"unallocatedQuantity\": 50,\n  \"valid\": false\n}"
+                }
+            ]
+        },
+        {
+            "name": "Create a pieces style with a saved allocation",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/styles",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "styles"
+                    ]
+                },
+                "description": "PC: Style Name is sent using styleNumber. Copy id to styleId, then release to create six whole-piece lots. The style unit becomes fixed. This is an alternative to the kg example, not another step in that same flow.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"styleNumber\": \"Pieces Style {{$timestamp}}\",\n  \"description\": \"Whole-piece allocation example\",\n  \"processIds\": [\n    \"{{processId}}\",\n    \"{{qualityProcessId}}\"\n  ],\n  \"quantityUnit\": \"PIECES\",\n  \"allocation\": {\n    \"quantityUnit\": \"PIECES\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"EQUAL\"\n  }\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "Add manually allocated kg lots",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "styles",
+                        "{{styleId}}",
+                        "lots"
+                    ]
+                },
+                "description": "PC: select a released KG style. Creates three lots of 200, 200 and 150 kg in a new production group. Use the style's fixed unit. Copy items[].id to lotId; no lot number is supplied.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"MANUAL\",\n    \"quantities\": [\n      200,\n      200,\n      150\n    ]\n  }\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "Read complete recorded lot journey",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/journey",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lots",
+                        "{{lotId}}",
+                        "journey"
+                    ]
+                },
+                "description": "Shared read-only Track/PAD projection with summary, route, removedSteps, visits, events, timing, groupLots, quality and qualityAvailable. Includes original/current quantity and unit, group reference and revision. Confirmed physical location and intended destination are distinct. Repeated visits remain separate and removed steps are excluded from active requirements. Timing intervals do not overlap; active processing excludes pauses. Missing separate acceptance, arrival and final-unloading facts remain explicit; cycleSeconds stays null without release/final-unloading evidence. QC access retains its existing role/channel restrictions. Style Configurator can read only its own lots."
+            }
+        },
+        {
+            "name": "Find lot or trolley or storage resource",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-lookup?query={{lotLookupQuery}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-lookup"
+                    ],
+                    "query": [
+                        {
+                            "key": "query",
+                            "value": "{{lotLookupQuery}}"
+                        }
+                    ]
+                },
+                "description": "Read-only search by lot number, trolley/storage code, or exact NFC UID. Returns {items:[...]}, not the standard paginated envelope. Each item includes resource type/id/code, active/occupied, permitted lot context, quantity/unit and optional live details. An occupied resource may have lotId=null when its lot is outside the caller's access. No NFC resolution, arrival, acceptance or production write occurs."
+            },
+            "response": [
+                {
+                    "name": "Available unoccupied trolley",
+                    "originalRequest": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/lot-lookup?query={{lotLookupQuery}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "lot-lookup"
+                            ],
+                            "query": [
+                                {
+                                    "key": "query",
+                                    "value": "{{lotLookupQuery}}"
+                                }
+                            ]
+                        },
+                        "description": "Read-only search by lot number, trolley/storage code, or exact NFC UID. Returns {items:[...]}, not the standard paginated envelope. Each item includes resource type/id/code, active/occupied, permitted lot context, quantity/unit and optional live details. An occupied resource may have lotId=null when its lot is outside the caller's access. No NFC resolution, arrival, acceptance or production write occurs."
+                    },
+                    "status": "OK",
+                    "code": 200,
+                    "_postman_previewlanguage": "json",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "cookie": [],
+                    "body": "{\n  \"items\": [\n    {\n      \"resourceType\": \"TROLLEY\",\n      \"resourceId\": \"{{trolleyId}}\",\n      \"code\": \"TR-001\",\n      \"active\": true,\n      \"occupied\": false,\n      \"tagStatus\": null,\n      \"lotId\": null,\n      \"lotNumber\": null,\n      \"styleNumber\": null,\n      \"quantity\": null,\n      \"quantityUnit\": null,\n      \"lotStatus\": null\n    }\n  ]\n}"
+                }
+            ]
+        },
+        {
+            "name": "Read-only lookup using a trolley NFC UID",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lot-lookup?query={{trolleyNfcUid}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lot-lookup"
+                    ],
+                    "query": [
+                        {
+                            "key": "query",
+                            "value": "{{trolleyNfcUid}}"
+                        }
+                    ]
+                },
+                "description": "Read an NFC-linked resource without using the operational POST /nfc/resolve endpoint. Set trolleyNfcUid to a registered physical UID. An unoccupied resource is a valid result, and disabled/deleted tag metadata is retained where available."
+            }
+        }
+    ]
+},
+{
+    "name": "PAD preparation and current work",
+    "description": "Manual role-specific examples. Start with a PC Style Configurator token for tag setup, switch to its PAD token for preparation, then switch to the assigned Process Manager PAD token to read incoming work. Set environment clientType before each login and copy the returned accessToken.",
+    "item": [
+        {
+            "name": "Assign registered trolley tag on Track",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/nfc-assignments/{{tagId}}",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "nfc-assignments",
+                        "{{tagId}}"
+                    ]
+                },
+                "description": "PC Style Configurator setup: both Tags and Trolleys modules are required. Select a registered ACTIVE trolley tag (tagId) and trolleyId. This assigns the tag to the trolley; it does not link a production lot. Existing process/station restrictions remain for other asset types.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"assetType\": \"TROLLEY\",\n  \"assetId\": \"{{trolleyId}}\",\n  \"reason\": \"Registered trolley tag assignment\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "List own styles for PAD preparation",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/styles?page=0&size=20",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "styles"
+                    ],
+                    "query": [
+                        {
+                            "key": "page",
+                            "value": "0"
+                        },
+                        {
+                            "key": "size",
+                            "value": "20"
+                        }
+                    ]
+                },
+                "description": "Log in as STYLE_CONFIGURATOR or a custom PREPARATION_DISPATCH role with clientType=PAD and copy its access token. Choose an owned released/in-production style and copy its id to styleId."
+            }
+        },
+        {
+            "name": "List own READY lots for linking",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/lots?page=0&size=20&status=READY",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "styles",
+                        "{{styleId}}",
+                        "lots"
+                    ],
+                    "query": [
+                        {
+                            "key": "page",
+                            "value": "0"
+                        },
+                        {
+                            "key": "size",
+                            "value": "20"
+                        },
+                        {
+                            "key": "status",
+                            "value": "READY"
+                        }
+                    ]
+                },
+                "description": "Use the preparation PAD token. Pick a READY lot and copy id to lotId. Station 0 is provisioned by backend startup; no manual user station assignment or recipe step is needed."
+            }
+        },
+        {
+            "name": "Resolve trolley tag before linking",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/nfc/resolve",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "nfc",
+                        "resolve"
+                    ]
+                },
+                "description": "Use the preparation PAD token. Copy trolley_id from the response to trolleyId. The tag must be registered, ACTIVE and assigned to an active available trolley.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"uid\": \"{{trolleyNfcUid}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "Link owned lot and dispatch atomically",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lots",
+                        "{{lotId}}",
+                        "trolley"
+                    ]
+                },
+                "description": "Use the preparation PAD token. On success the lot response has status=DISPATCHED and the selected trolley_id. Do not call a separate dispatch endpoint. GET the journey to see dispatch actor, resource, intended destination and confirmed location. Missing/inactive preparation setup returns STATION_ZERO_UNAVAILABLE.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"trolleyId\": \"{{trolleyId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "Replace initial trolley before acceptance",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lots",
+                        "{{lotId}}",
+                        "trolley"
+                    ]
+                },
+                "description": "Use the preparation PAD token and an owned initial DISPATCHED lot. Set replacementTrolleyId to another available active trolley. Allowed only before the first station acceptance; it does not dispatch a second time or create another incoming-lot event.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"trolleyId\": \"{{replacementTrolleyId}}\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "Read incoming work as the assigned Process Manager",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/notifications?page=0&size=20&status=DISPATCHED",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "notifications"
+                    ],
+                    "query": [
+                        {
+                            "key": "page",
+                            "value": "0"
+                        },
+                        {
+                            "key": "size",
+                            "value": "20"
+                        },
+                        {
+                            "key": "status",
+                            "value": "DISPATCHED"
+                        }
+                    ]
+                },
+                "description": "Switch username/clientType=PAD and log in as the Process Manager (or custom PROCESS_EXECUTION role) assigned to the lot's current process. Replace accessToken manually. DISPATCHED work is visible even when the manager account/assignment was created after dispatch, without replaying notification deliveries. Work at unrelated/future stations is not added to this feed. Response is {items,page,size,totalElements}."
+            }
+        }
+    ]
+},
 {
     "name": "UAT-003 Excel trolley imports",
     "item": [
@@ -215,10 +1125,31 @@
                          {
                              "name":"Station overview, quantities and attention alerts",
                              "request":{
-                                 "method":"GET","header":[],
-                                 "url":{"raw":"{{baseUrl}}/api/v1/displays/stations/{{stationId}}/overview","host":["{{baseUrl}}"],"path":["api","v1","displays","stations","{{stationId}}","overview"],"query":[{"key":"styleId","value":"{{styleId}}","disabled":true}]},
-                                 "description":"Top summary, capped delay alerts and the first four lots of each queue from one snapshot. Enable styleId to filter all sections. See ../STATION_DISPLAY.md for quantity, skip and unknown-quantity rules."
-                             }
+    "method": "GET",
+    "header": [],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/displays/stations/{{stationId}}/overview",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "displays",
+            "stations",
+            "{{stationId}}",
+            "overview"
+        ],
+        "query": [
+            {
+                "key": "styleId",
+                "value": "{{styleId}}",
+                "disabled": true
+            }
+        ]
+    },
+    "description": "Station summary, delay alerts and first-page queues from one snapshot. quantityTotals separates KG, PIECES and unknown legacy units. Scalar target/completed/skipped/pending quantities are null when units are mixed; never add kg and pieces together. Station lot rows include decimal quantity and quantityUnit. Enable styleId to scope all sections."
+}
                          },
                          {
                              "name":"Station incoming lots",
@@ -289,45 +1220,130 @@
                          {
                              "name":"Edit lot quantity",
                              "request":{
-                                 "method":"PUT",
-                                 "header":[{"key":"Content-Type","value":"application/json"}],
-                                 "url":{"raw":"{{baseUrl}}/api/v1/lots/{{lotId}}","host":["{{baseUrl}}"],"path":["api","v1","lots","{{lotId}}"]},
-                                 "body":{"mode":"raw","raw":"{\n  \"quantity\": 120,\n  \"reason\": \"Quantity corrected after recount\"\n}","options":{"raw":{"language":"json"}}},
-                                 "description":"Requires PC Lot Management. Style Configurator may edit only its own styles' lots. Rejects transit, completed and cancelled lots."
-                             }
+    "method": "PUT",
+    "header": [
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}"
+        ]
+    },
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"quantity\": 120.25,\n  \"reason\": \"Verified kg weight after recount\"\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    },
+    "description": "PC Lot Management quantity correction. This example is for a KG lot; use a positive whole number for PIECES. Do not send a new unit. original_quantity is retained and the change appears in the journey. Transit, completed and cancelled lots cannot be edited. Style Configurator may edit only its own styles' lots."
+}
                          },
                          {
                              "name":"Assign a trolley to a lot",
                              "request":{
-                                 "method":"PUT",
-                                 "header":[{"key":"Content-Type","value":"application/json"}],
-                                 "url":{"raw":"{{baseUrl}}/api/v1/lots/{{lotId}}/trolley","host":["{{baseUrl}}"],"path":["api","v1","lots","{{lotId}}","trolley"]},
-                                 "body":{"mode":"raw","raw":"{\n  \"trolleyId\": \"{{trolleyId}}\"\n}","options":{"raw":{"language":"json"}}},
-                                 "description":"PC Lot Management; Style Configurator can map only its own styles' lots. Lot must be ready or waiting at a station."
-                             }
+    "method": "PUT",
+    "header": [
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "trolley"
+        ]
+    },
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"trolleyId\": \"{{trolleyId}}\"\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    },
+    "description": "Map a trolley to an authorized lot. For Style Configurator or custom Preparation and Dispatch, linking an owned READY lot also dispatches it atomically, on PC or PAD. Station 0 is created by backend startup and access is automatic; no manual assignment is needed. An initial dispatched trolley may be replaced before first acceptance. Reuse this request with a different trolleyId; do not call a separate dispatch endpoint for this workflow."
+}
                          },
                          {
                              "name":"Unassign a trolley from a lot",
                              "request":{
-                                 "method":"DELETE",
-                                 "header":[],
-                                 "url":{"raw":"{{baseUrl}}/api/v1/lots/{{lotId}}/trolley","host":["{{baseUrl}}"],"path":["api","v1","lots","{{lotId}}","trolley"]},
-                                 "description":"PC Lot Management; restores the previous location and releases the trolley."
-                             }
+    "method": "DELETE",
+    "header": [],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "trolley"
+        ]
+    },
+    "description": "Unassign an authorized editable lot and restore its previous location. Style Configurator cannot unassign a lot already dispatched; replacement before first acceptance uses PUT with the replacement trolleyId."
+}
                          },
                          {
                              "name": "Search all lots with pagination",
                              "request": {
-                                 "method": "GET",
-                                 "header": [{"key":"Accept","value":"application/json"}],
-                                 "url": {
-                                     "raw":"{{baseUrl}}/api/v1/lots?page=0&size=20&search=LOT",
-                                     "host":["{{baseUrl}}"],
-                                     "path":["api","v1","lots"],
-                                     "query":[{"key":"page","value":"0"},{"key":"size","value":"20"},{"key":"search","value":"LOT"}]
-                                 },
-                                 "description":"Requires the lots module on PC. Returns items, page, size and totalElements."
-                             }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots?page=0&size=20&search=LOT",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots"
+        ],
+        "query": [
+            {
+                "key": "page",
+                "value": "0"
+            },
+            {
+                "key": "size",
+                "value": "20"
+            },
+            {
+                "key": "search",
+                "value": "LOT"
+            }
+        ]
+    },
+    "description": "Read authorized lots. Lot fields include quantity, original_quantity, quantity_unit, group_id and group_reference alongside location, status and trolley information. Quantities can be decimal kg or whole pieces. For the complete route, events, visit history and timing use GET /lots/{lotId}/journey. Lot collections accept page, size, search and exact status filters."
+}
                          },
                          {
                              "name": "Update trolley configuration",
@@ -703,39 +1719,39 @@
                                   {
                                       "name":  "POST /api/v1/users",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/users",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "users"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"username\":  \"pm-{{$timestamp}}\",\r\n    \"status\": \"ACTIVE\",\r\n    \"displayName\":  \"Process Manager\",\r\n    \"initialPassword\":  \"{{newUserPassword}}\",\r\n    \"role\":  \"PROCESS_MANAGER\",\r\n    \"processAssignments\":  [\r\n                               {\r\n                                   \"activeOnShift\":  true,\r\n                                   \"processId\":  \"{{processId}}\"\r\n                               }\r\n                           ]\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/users",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "users"
+        ]
+    },
+    "description": "Send the complete process assignment list for Process Manager/Process Execution. Granted processes are active; remove a process to revoke scope rather than sending activeOnShift=false. Style Configurator/Preparation and Dispatch must have empty assignments because Station 0 access is automatic. Managers assigned after dispatch can still see current assigned work in GET /notifications.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"username\": \"pm-{{$timestamp}}\",\n  \"status\": \"ACTIVE\",\n  \"displayName\": \"Process Manager\",\n  \"initialPassword\": \"{{newUserPassword}}\",\n  \"role\": \"PROCESS_MANAGER\",\n  \"processAssignments\": [\n    {\n      \"activeOnShift\": true,\n      \"processId\": \"{{processId}}\"\n    }\n  ]\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/users",
@@ -828,41 +1844,41 @@
                                   {
                                       "name":  "PUT /api/v1/users/{id}/assignments",
                                       "request":  {
-                                                      "method":  "PUT",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/users/{{userId}}/assignments",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "users",
-                                                                               "{{userId}}",
-                                                                               "assignments"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"processAssignments\":  [\r\n                               {\r\n                                   \"activeOnShift\":  true,\r\n                                   \"processId\":  \"{{processId}}\"\r\n                               },\r\n                               {\r\n                                   \"activeOnShift\":  false,\r\n                                   \"processId\":  \"{{deviceProcessId}}\"\r\n                               }\r\n                           ]\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "PUT",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/users/{{userId}}/assignments",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "users",
+            "{{userId}}",
+            "assignments"
+        ]
+    },
+    "description": "Send the complete process assignment list for Process Manager/Process Execution. Granted processes are active; remove a process to revoke scope rather than sending activeOnShift=false. Style Configurator/Preparation and Dispatch must have empty assignments because Station 0 access is automatic. Managers assigned after dispatch can still see current assigned work in GET /notifications.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"processAssignments\": [\n    {\n      \"activeOnShift\": true,\n      \"processId\": \"{{processId}}\"\n    },\n    {\n      \"activeOnShift\": true,\n      \"processId\": \"{{deviceProcessId}}\"\n    }\n  ]\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "PUT /api/v1/users/{id}/password",
@@ -906,40 +1922,40 @@
                                   {
                                       "name":  "Update user profile and process assignments",
                                       "request":  {
-                                                      "method":  "PUT",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/users/{{userId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "users",
-                                                                               "{{userId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Normal request tab: edit fields and click Send. Copy tokens and IDs into the environment manually.",
-                                                      "body":  {
-                                                                   "raw":  "{\r\n    \"username\":  \"pm-user\",\r\n    \"status\": \"ACTIVE\",\r\n    \"displayName\":  \"Process Manager\",\r\n    \"processAssignments\":  [\r\n                               {\r\n                                   \"activeOnShift\":  true,\r\n                                   \"processId\":  \"{{processId}}\"\r\n                               }\r\n                           ],\r\n    \"role\":  \"PROCESS_MANAGER\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               },
-                                                                   "mode":  "raw"
-                                                               }
-                                                  }
+    "method": "PUT",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/users/{{userId}}",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "users",
+            "{{userId}}"
+        ]
+    },
+    "description": "Send the complete process assignment list for Process Manager/Process Execution. Granted processes are active; remove a process to revoke scope rather than sending activeOnShift=false. Style Configurator/Preparation and Dispatch must have empty assignments because Station 0 access is automatic. Managers assigned after dispatch can still see current assigned work in GET /notifications.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"username\": \"pm-user\",\n  \"status\": \"ACTIVE\",\n  \"displayName\": \"Process Manager\",\n  \"processAssignments\": [\n    {\n      \"activeOnShift\": true,\n      \"processId\": \"{{processId}}\"\n    }\n  ],\n  \"role\": \"PROCESS_MANAGER\"\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "Delete user (disable; retain history)",
@@ -1513,39 +2529,39 @@
                                   {
                                       "name":  "POST /api/v1/stations",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/stations",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "stations"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"code\":  \"01\",\r\n    \"name\":  \"Preparation station\",\r\n    \"stationType\":  \"PRODUCTION\",\r\n    \"stationZero\":  true,\r\n    \"qc\":  false\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/stations",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "stations"
+        ]
+    },
+    "description": "Optional advanced administration for a new production station code. Process configuration normally creates/reuses stations from stationNumber. Station 0 is created automatically during startup: do not create another or mark a recipe station as Station 0. If the code already exists, use GET and the existing stationId instead.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"code\": \"90\",\n  \"name\": \"Additional production station\",\n  \"stationType\": \"PRODUCTION\",\n  \"stationZero\": false,\n  \"qc\": false\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/stations",
@@ -1599,40 +2615,40 @@
                                   {
                                       "name":  "PUT /api/v1/stations/{id}",
                                       "request":  {
-                                                      "method":  "PUT",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/stations/{{stationId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "stations",
-                                                                               "{{stationId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"code\":  \"01\",\r\n    \"name\":  \"Preparation station\",\r\n    \"stationType\":  \"PRODUCTION\",\r\n    \"stationZero\":  true,\r\n    \"qc\":  false\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "PUT",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/stations/{{stationId}}",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "stations",
+            "{{stationId}}"
+        ]
+    },
+    "description": "Optional advanced update of an existing production station. Keep code equal to the station's current immutable reference. This example is for production station 01, not the system preparation Station 0. Do not convert a recipe station into Station 0.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"code\": \"01\",\n  \"name\": \"Production station 01\",\n  \"stationType\": \"PRODUCTION\",\n  \"stationZero\": false,\n  \"qc\": false\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "PATCH /api/v1/stations/{id}/status",
@@ -1869,40 +2885,40 @@
                                   {
                                       "name":  "PUT /api/v1/styles/{id}",
                                       "request":  {
-                                                      "method":  "PUT",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Update the description, ordered process route, planned lot count, and planned quantity while the style is still in draft.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"description\": \"Updated draft style\",\r\n    \"processIds\": [\"{{processId}}\", \"{{qualityProcessId}}\"],\r\n    \"lotCount\": 10,\r\n    \"quantity\": 25\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "PUT",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}"
+        ]
+    },
+    "description": "Update a DRAFT style and replace its allocation. The example produces six kg lots: 91.67, 91.67, 91.67, 91.67, 91.66, 91.66. Use the style's existing fixed unit; it cannot be changed once set. A draft update without allocation clears the saved allocation; use lotCount=0 and quantity=null to save without planned lots.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"description\": \"Updated draft style allocation\",\n  \"processIds\": [\n    \"{{processId}}\",\n    \"{{qualityProcessId}}\"\n  ],\n  \"quantityUnit\": \"KG\",\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"EQUAL\"\n  }\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "PUT /api/v1/styles/{id}/processes",
@@ -2392,88 +3408,88 @@
                                   {
                                       "name":  "POST /api/v1/styles",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\"styleNumber\":\"STYLE-{{$timestamp}}\",\"description\":\"Sample production style\",\"processIds\":[\"{{processId}}\",\"{{qualityProcessId}}\"],\"lotCount\":5,\"quantity\":100}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles"
+        ]
+    },
+    "description": "PC: create a style with an explicit fixed quantityUnit (KG or PIECES) and an exact allocation. The UI label Style Name maps to the existing styleNumber API field. This example saves 550 kg as five 100 kg lots and one 50 kg remainder. Saving a DRAFT does not create lots; release creates the saved plan. Copy id to styleId. The legacy lotCount/quantity form remains supported; do not combine it with an allocation.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"styleNumber\": \"Sample Style {{$timestamp}}\",\n  \"description\": \"Sample kg production style\",\n  \"processIds\": [\n    \"{{processId}}\",\n    \"{{qualityProcessId}}\"\n  ],\n  \"quantityUnit\": \"KG\",\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"FULL_REMAINDER\"\n  }\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/styles",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles"
+        ]
+    },
+    "description": "Read authorized styles. Responses include quantity_unit, lot_allocation, lot_count, lot_quantity and total_quantity. KG quantities may have two decimal places; PIECES are whole numbers. Unknown historical units remain null. total_quantity sums current lot quantities; it is not the target lot size. Style Configurator reads only its own styles."
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/styles/{id}",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}"
+        ]
+    },
+    "description": "Read authorized styles. Responses include quantity_unit, lot_allocation, lot_count, lot_quantity and total_quantity. KG quantities may have two decimal places; PIECES are whole numbers. Unknown historical units remain null. total_quantity sums current lot quantities; it is not the target lot size. Style Configurator reads only its own styles."
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/styles/{id}/derived-route",
@@ -2504,108 +3520,108 @@
                                   {
                                       "name":  "POST /api/v1/styles/{id}/release",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}/release",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}",
-                                                                               "release"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/release",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}",
+            "release"
+        ]
+    },
+    "description": "Release an owned DRAFT style and create its saved lot allocation atomically. No request body is required. The releasing user is recorded in production release history. Do not repeat release or add another batch unless intended. Station 0 is automatic preparation setup, not a recipe process."
+}
                                   },
                                   {
                                       "name":  "POST /api/v1/styles/{id}/revisions/unstarted",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}/revisions/unstarted",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}",
-                                                                               "revisions",
-                                                                               "unstarted"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"description\":  \"Revised style\",\r\n    \"processIds\":  [\r\n                       \"{{processId}}\",\r\n                       \"{{qualityProcessId}}\"\r\n                   ],\r\n    \"quantity\":  100,\r\n    \"reason\":  \"Approved change\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/revisions/unstarted",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}",
+            "revisions",
+            "unstarted"
+        ]
+    },
+    "description": "Manager route/quantity revision using the selected unstarted or in-progress scope. Quantity, when supplied, must match each affected lot's fixed unit: at most two decimals for KG, whole numbers for PIECES. The reason and removed steps appear in the journey. This is not a Style Configurator preparation action.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"description\":  \"Revised style\",\r\n    \"processIds\":  [\r\n                       \"{{processId}}\",\r\n                       \"{{qualityProcessId}}\"\r\n                   ],\r\n    \"quantity\":  100,\r\n    \"reason\":  \"Approved change\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "POST /api/v1/styles/{id}/revisions/in-progress",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}/revisions/in-progress",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}",
-                                                                               "revisions",
-                                                                               "in-progress"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"description\":  \"Revised style\",\r\n    \"processIds\":  [\r\n                       \"{{processId}}\",\r\n                       \"{{qualityProcessId}}\"\r\n                   ],\r\n    \"quantity\":  100,\r\n    \"reason\":  \"Approved change\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/revisions/in-progress",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}",
+            "revisions",
+            "in-progress"
+        ]
+    },
+    "description": "Manager route/quantity revision using the selected unstarted or in-progress scope. Quantity, when supplied, must match each affected lot's fixed unit: at most two decimals for KG, whole numbers for PIECES. The reason and removed steps appear in the journey. This is not a Style Configurator preparation action.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"description\":  \"Revised style\",\r\n    \"processIds\":  [\r\n                       \"{{processId}}\",\r\n                       \"{{qualityProcessId}}\"\r\n                   ],\r\n    \"quantity\":  100,\r\n    \"reason\":  \"Approved change\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/styles/{id}/revisions",
@@ -2636,118 +3652,118 @@
                                   {
                                       "name":  "POST /api/v1/styles/{id}/lots",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}",
-                                                                               "lots"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"lotCount\":  3,\r\n    \"quantity\":  100\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}",
+            "lots"
+        ]
+    },
+    "description": "Create an additional allocation for a released style. Use its fixed unit and ensure the lot quantities exactly equal totalQuantity. This creates a new production group and returns {createdCount,items}. Copy an items[].id into lotId. Release already creates a saved style allocation; run this request only when adding another batch. Legacy lotCount/quantity requests remain supported.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"FULL_REMAINDER\"\n  }\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/styles/{id}/lots",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "styles",
-                                                                               "{{styleId}}",
-                                                                               "lots"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/lots",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "styles",
+            "{{styleId}}",
+            "lots"
+        ]
+    },
+    "description": "Read authorized lots. Lot fields include quantity, original_quantity, quantity_unit, group_id and group_reference alongside location, status and trolley information. Quantities can be decimal kg or whole pieces. For the complete route, events, visit history and timing use GET /lots/{lotId}/journey. Lot collections accept page, size, search and exact status filters."
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/lots/{id}",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}"
+        ]
+    },
+    "description": "Read authorized lots. Lot fields include quantity, original_quantity, quantity_unit, group_id and group_reference alongside location, status and trolley information. Quantities can be decimal kg or whole pieces. For the complete route, events, visit history and timing use GET /lots/{lotId}/journey. Lot collections accept page, size, search and exact status filters."
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/lots/{id}/timeline",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/timeline",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}",
-                                                                               "timeline"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/timeline",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "timeline"
+        ]
+    },
+    "description": "Legacy paginated location-only timeline. Use GET /lots/{lotId}/journey for the shared full recorded journey, time breakdown, revisions, production-group comparison and permitted QC details."
+}
                                   },
                                   {
                                       "name":  "POST /api/v1/lots/{id}/cancel",
@@ -2879,105 +3895,105 @@
                                   {
                                       "name":  "POST /api/v1/nfc/resolve",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/nfc/resolve",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "nfc",
-                                                                               "resolve"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"uid\":  \"{{processNfcUid}}\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/nfc/resolve",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "nfc",
+            "resolve"
+        ]
+    },
+    "description": "Resolve an operational NFC scan for the current role. Preparation and Dispatch may scan trolley tags before linking. This is not the Find Lot endpoint: use read-only GET /lot-lookup?query=... for lot/resource lookup without operational scanning. Unknown, deleted and unassigned tags return explicit workflow errors.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"uid\":  \"{{processNfcUid}}\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "POST /api/v1/lots/{id}/trolley-link",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley-link",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}",
-                                                                               "trolley-link"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"trolleyId\":  \"{{trolleyId}}\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/trolley-link",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "trolley-link"
+        ]
+    },
+    "description": "Operational trolley linking. In a Style Configurator/Preparation and Dispatch PAD session this also performs initial dispatch, just like PUT /lots/{lotId}/trolley. The returned NFC/trolley context differs from the PUT lot response; GET /lots/{lotId} afterward for the full lot. For Process Manager this links within assigned current-station work; onward dispatch is a separate action.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"trolleyId\":  \"{{trolleyId}}\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "POST /api/v1/lots/{id}/dispatch",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/dispatch",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}",
-                                                                               "dispatch"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/dispatch",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "dispatch"
+        ]
+    },
+    "description": "Process Manager onward dispatch after the current station work is resolved and a trolley is linked. Requires an assigned station/process PAD session. Style Configurator uses atomic Link & Dispatch through the trolley mapping request and cannot call this endpoint separately."
+}
                                   },
 
                                   {
@@ -3469,108 +4485,144 @@
                                   {
                                       "name":  "POST /api/v1/lots/{id}/qc",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/qc",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}",
-                                                                               "qc"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"outcome\":  \"PARTIAL_REJECT\",\r\n    \"inspectedQuantity\":  100,\r\n    \"goodQuantity\":  98,\r\n    \"rejectedQuantity\":  2,\r\n    \"reason\":  \"Two damaged pieces; rework tracked separately\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/qc",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "qc"
+        ]
+    },
+    "description": "Legacy final lot-level QC completion. inspectedQuantity=goodQuantity+rejectedQuantity must equal the current lot quantity; outcome must match the counts. KG permits at most two decimal places; PIECES must be whole. Rejects require a reason. Prefer final process completion with passedQuantity/rejectedQuantity/remarks for the current PAD workflow. Read access to QC remains role/channel restricted.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"outcome\":  \"PARTIAL_REJECT\",\r\n    \"inspectedQuantity\":  100,\r\n    \"goodQuantity\":  98,\r\n    \"rejectedQuantity\":  2,\r\n    \"reason\":  \"Two damaged pieces; rework tracked separately\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   },
                                   {
                                       "name":  "GET /api/v1/lots/{id}/qc",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/qc",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}",
-                                                                               "qc"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/qc",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "qc"
+        ]
+    },
+    "description": "Read permitted QC data with decimal-aware inspected/good/rejected quantities. The journey response also includes quality and qualityAvailable; inaccessible QC details are omitted by the server. Lot access alone does not expand QC permissions."
+}
                                   },
                                   {
                                       "name":  "Complete final QC — counts and remarks",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/process-executions/{{executionId}}/complete",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "process-executions",
-                                                                               "{{executionId}}",
-                                                                               "complete"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"passedQuantity\":  98,\r\n    \"rejectedQuantity\":  2,\r\n    \"remarks\":  \"Two rejected pieces; rework tracked separately\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/process-executions/{{executionId}}/complete",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "process-executions",
+            "{{executionId}}",
+            "complete"
+        ]
+    },
+    "description": "Complete an in-progress final QC execution without rescanning. passedQuantity+rejectedQuantity must equal the lot's current quantity. KG supports two decimal places; PIECES require whole numbers. Rejects require remarks. Ordinary non-QC process completion uses {}.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"passedQuantity\":  98,\r\n    \"rejectedQuantity\":  2,\r\n    \"remarks\":  \"Two rejected pieces; rework tracked separately\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   }
-                              ]
+                              ,
+{
+    "name": "Complete final QC with decimal kg counts",
+    "request": {
+        "method": "POST",
+        "header": [
+            {
+                "key": "Content-Type",
+                "value": "application/json"
+            }
+        ],
+        "url": {
+            "raw": "{{baseUrl}}/api/v1/process-executions/{{executionId}}/complete",
+            "host": [
+                "{{baseUrl}}"
+            ],
+            "path": [
+                "api",
+                "v1",
+                "process-executions",
+                "{{executionId}}",
+                "complete"
+            ]
+        },
+        "description": "PAD Process Manager: use a running final QC execution for a KG lot whose current quantity is exactly 91.67 kg. Counts must match the real current lot; this example is 91.17 good + 0.50 rejected. For PIECES use whole counts instead. No new scan is needed.",
+        "body": {
+            "mode": "raw",
+            "raw": "{\n  \"passedQuantity\": 91.17,\n  \"rejectedQuantity\": 0.5,\n  \"remarks\": \"0.50 kg rejected after final inspection\"\n}",
+            "options": {
+                "raw": {
+                    "language": "json"
+                }
+            }
+        }
+    }
+}
+]
                  },
                  {
                      "name":  "14 Dashboard and reporting",
@@ -4295,32 +5347,46 @@
                                   {
                                       "name":  "GET /api/v1/notifications",
                                       "request":  {
-                                                      "method":  "GET",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/notifications?limit=50",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "notifications"
-                                                                           ],
-                                                                  "query":  [
-                                                                                {
-                                                                                    "key":  "limit",
-                                                                                    "value":  "50"
-                                                                                }
-                                                                            ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history."
-                                                  }
+    "method": "GET",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/notifications?page=0&size=20",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "notifications"
+        ],
+        "query": [
+            {
+                "key": "page",
+                "value": "0"
+            },
+            {
+                "key": "size",
+                "value": "20"
+            },
+            {
+                "key": "status",
+                "value": "DISPATCHED",
+                "disabled": true
+            },
+            {
+                "key": "search",
+                "value": "{{lotLookupQuery}}",
+                "disabled": true
+            }
+        ]
+    },
+    "description": "PAD Process Manager/current Process Execution work feed. Uses page/size, optional search and exact status; limit is not a supported paging parameter. The feed combines saved notifications with current active assigned visits when an incoming notification was never stored, including managers created or assigned after dispatch. Existing incoming deliveries keep their IDs without duplicates. Generated current-work rows use the visit UUID as a stable id. GET does not write or replay notifications; removed, unrelated or inactive assignments do not create new work entries."
+}
                                   }
                               ]
                  },

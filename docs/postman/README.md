@@ -59,8 +59,8 @@ These folders contain alternative flows and administration actions, not one coll
 4. Create a final quality process using the named example. Copy the returned process `id` into `qualityProcessId`. This explicit `quality=true` flag replaces reliance on a station being named QC. The station reference itself remains a normal reusable reference.
 5. **Storage configuration:** create a storage area using `stationNumber`. Use `storageNumber`, `description`, `stationNumber`, and one registered NFC UID (or registry tag UUID). An extra name is not required; it defaults to the storage number. Storage units remain separate optional configuration for lot placement; create units under an area and use their IDs for storage operations. Set `storageUnitId` from the unit response.
 6. **Station configuration:** enrich automatically created stations by ID if needed. Keep `code` equal to the original reference; name/type and other station metadata can change. Station code is the reference used in routes and reports.
-7. **User use cases:** create users with one built-in or custom role and any number of process assignments. Send `processAssignments: [{processId, activeOnShift}]`; stations are derived from the processes and must not be submitted separately. `activeOnShift=true` enables that process, not every process at its station. Update the complete process list using PUT assignments. PUT the user item updates profile/role/assignments; DELETE disables the user.
-8. **Style creation and lots:** create a style, set its ordered process ID array, preview the derived route, release it, then create lots. The example uses `processId` followed by `qualityProcessId`. To include the device process, insert `deviceProcessId` in the desired order. A station cannot appear twice in non-contiguous route groups.
+7. **User use cases:** create users with one built-in or custom role and any number of process assignments. Send `processAssignments: [{processId, activeOnShift}]`; stations are derived from the processes and must not be submitted separately. Granted processes are active; remove a process to revoke scope rather than sending `activeOnShift=false`. This does not grant every process at its station. Update the complete process list using PUT assignments. PUT the user item updates profile/role/assignments; DELETE disables the user.
+8. **Style creation and lots:** create a style, set its ordered process ID array, preview the derived route, then release it to create its saved lot allocation. Use the separate create-lots request only for an additional batch. The example uses `processId` followed by `qualityProcessId`. To include the device process, insert `deviceProcessId` in the desired order. Repeated process occurrences and return visits to the same station are supported and stay separate in the route and journey.
 9. **Trolley configuration:** create a trolley, register its tag, then assign the tag through NFC assignments with `assetType=TROLLEY`, `assetId=trolleyId`. Link it to a lot and dispatch.
 10. **Station receipt and placement:** copy the dispatch response's `visitId` into the environment. You can also copy `visit_id` from incoming work. GET the visit's processes and copy the selected pending execution's `id` into `executionId`. Select the correct pending execution from that response as work progresses. Receive into process or storage using the two examples.
 11. **Production operations:** PROCESS mode starts with `processNfcUid` and no devices. DEVICES mode starts with exactly one UID in `machineNfcUids` and no process UID. Complete ordinary work with `{}`; rescanning is not required. Pause/resume/block/skip and correction are separate requests; set reasons as appropriate.
@@ -94,9 +94,9 @@ These folders contain alternative flows and administration actions, not one coll
 
 V6 supports seven built-in roles plus custom roles. Built-in codes: NW, ADMIN_IT, TOP_MANAGER, PRODUCTION_MANAGER, SUPERVISOR, PROCESS_MANAGER, STYLE_CONFIGURATOR. The old STATION_0 role is renamed in place. Login/refresh/auth-me return modules for independent PC screen grants. Do not derive the sidebar from old coarse permissions. Custom roles retain assigned-process/station scope; Style Configurator creates and views only its own styles. See [the full role/module contract](../ROLE_MODULES_V21.md).
 
-Folder **19 v21 Roles modules and form lookups** adds role creation/deletion, role options, the module catalog/creation/custom content and UI lookup calls. Copy generated role code to roleCode and module key to moduleKey manually. Use PUT access-roles with a complete modules array; omitted PAD/action permissions and channel flags are preserved. Built-in deletion and assigned custom-role deletion are blocked. NW/IT Admin retain PC user/role administration. New module registration creates a Work in Progress placeholder, not business functionality. GET ui/lookups supplies dropdown dependencies without granting their management screens. The collection contains 166 requests across 25 folders.
+Folder **19 v21 Roles modules and form lookups** adds role creation/deletion, role options, the module catalog/creation/custom content and UI lookup calls. Copy generated role code to roleCode and module key to moduleKey manually. Use PUT access-roles with a complete modules array; omitted PAD/action permissions and channel flags are preserved. Built-in deletion and assigned custom-role deletion are blocked. NW/IT Admin retain PC user/role administration. New module registration creates a Work in Progress placeholder, not business functionality. GET ui/lookups supplies dropdown dependencies without granting their management screens. The collection contains 200 requests across 31 folders.
 
-New style POST can include processIds atomically with styleNumber/description. Style Configurator must submit that full create request; it can release its own style using the release POST, but cannot perform a later route PUT or revision. Lot Management permits adding, editing quantity and mapping lots only for its own styles. Missing client/weight/delivery business fields remain documented in [the v21 UI mapping](../UI_V21_API_INTEGRATION.md). The older production sequence below/above is for style-management and operational users, not the create-only persona. PAD operational permissions and channel restrictions remain separate from desktop modules.
+New style POST can include processIds atomically with styleNumber/description. Style Configurator must submit that full create request; it can update its own draft through PUT /styles/{id} and release it using the release POST; manager route revisions remain outside the preparation workflow. Lot Management permits adding, editing quantity and mapping lots only for its own styles. Missing client/weight/delivery business fields remain documented in [the v21 UI mapping](../UI_V21_API_INTEGRATION.md). The older production sequence below/above is for style-management and operational users, not the create-only persona. PAD operational permissions and channel restrictions remain separate from desktop modules.
 
 IDs are UUIDs from responses. Command fields use camelCase; many database-backed response fields use snake_case (`station_id`, `nfc_mode`, `must_change_password`). Use the running `/v3/api-docs` for precise response contracts. Requests do not capture IDs automatically. Copy the correct response IDs into the environment when creating resources or moving to another process. Set `sourceLocationId` and `destinationLocationId` from transport-location responses.
 
@@ -106,7 +106,7 @@ WebSocket is STOMP at `ws://<IP>/ws`, with `/topic/stations/<stationId>` and `/u
 
 ## Current mock-only payloads
 
-See [process assignment and configuration examples](../PROCESS_ASSIGNMENT_V5.md). Process code, device type and storage name are no longer required. Existing generated codes/types and quality flags are retained on update when omitted. Tag assignment uses a separate assigned flag; do not interpret ACTIVE as already attached to an asset. Per-process activeOnShift controls operation access and notification recipients.
+See [process assignment and configuration examples](../PROCESS_ASSIGNMENT_V5.md). Process code, device type and storage name are no longer required. Existing generated codes/types and quality flags are retained on update when omitted. Tag assignment uses a separate assigned flag; do not interpret ACTIVE as already attached to an asset. Current granted processes determine operation scope. PAD also projects current assigned work for managers added after dispatch.
 
 ## Updated API contract
 
@@ -115,10 +115,68 @@ parameters `search`, `page` and `size`. POST/PUT users accept `status` (`ACTIVE`
 must change their initial PIN before application access; it has no expiry. See the
 [API change guide](../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md) for details and examples.
 
-For planned lots, generated numbers, batch creation and trolley mapping, see [Lot Management](../LOT_MANAGEMENT.md). Folder 20 contains trolley assignment/unassignment. Create style with lotCount and optional quantity; release creates the planned lots. Additional lot creation returns createdCount and items; copy a lot UUID from items into lotId.
+For planned lots, generated numbers, batch creation and trolley mapping, see [Lot Management](../LOT_MANAGEMENT.md). Folder 20 contains trolley assignment/unassignment. Create a style with quantityUnit and allocation; release creates the saved plan. Legacy lotCount and optional quantity remain supported. Additional lot creation returns createdCount and items; copy a lot UUID from items into lotId.
 
 Folder 20 includes PUT /api/v1/lots/{lotId} with quantity and reason for lot editing. Transit, completed and cancelled lots cannot be edited. Style Configurator may also POST /styles/{id}/release for its own styles.
 
 Folder 21 adds shared factory display lot lists and dashboard/display View requests. Summary endpoints now include metrics, snapshotAt, refreshIntervalSeconds and station share_percent. Use [the dashboard/display contract](../DASHBOARD_DISPLAY.md) to wire the agreed screen. Lot suffixes now run independently per style with at least three digits; see [Lot Management](../LOT_MANAGEMENT.md).
 
 Folder **22 Dashboard and report filter options** contains searchable dropdown requests for lots, styles, stations and processes. Each module has its own endpoints and access grant. Use routeScope CURRENT or ANY and pass selected UUID filters to the production table APIs. See [Dashboard/display API guide](../DASHBOARD_DISPLAY.md). New lot numbers use the sanitized style number and the existing per-style sequence; existing numbers remain unchanged.
+
+
+## Local allocation, journey and PAD updates
+
+The **Lot allocation and journey** folder contains all four calculation modes,
+whole-piece distribution, an unbalanced manual preview, a pieces-style plan,
+manual additional lots, complete recorded journey and read-only resource lookup.
+The exported collection now contains 200 requests in 31 folders and remains script-free.
+
+- Style creation/update accepts `quantityUnit` and `allocation`. Commands still use
+  `styleNumber` for the UI's **Style Name** field. Units are fixed once set.
+- Allocation fields are `quantityUnit`, `totalQuantity`, `targetLotSize`, `mode`,
+  and manual `quantities`. Modes are FULL_REMAINDER, EQUAL, REDISTRIBUTE and MANUAL.
+  KG permits two decimals; PIECES requires whole numbers. Positive quantities,
+  at most 1,000 lots, and an exact total are required when saving. Preview alone
+  can return `valid=false` and a nonzero `unallocatedQuantity` without writing data.
+- Saving a style plan does not create lots; **release creates the saved plan**.
+  POST /styles/{id}/lots creates an additional production group. Avoid running
+  alternative examples as one sequence and unintentionally creating extra batches.
+- Lots expose original/current quantities, unit, group ID and group reference.
+  The added QC example demonstrates decimal kg counts; match the selected lot's
+  actual quantity before submitting quality completion.
+- GET /lots/{id}/journey includes route, removed steps, expandable visit events,
+  timing categories/intervals, group comparison and permitted QC data.
+  `qualityAvailable` controls QC visibility. Intended destination is separate from
+  confirmed physical location. Missing acceptance, arrival or final unloading facts
+  stay explicit; the API does not reconstruct unrecorded times.
+- GET /lot-lookup?query=... is read-only and returns an `items` envelope. Set
+  `lotLookupQuery` to a lot number, trolley/storage code or physical NFC UID.
+  Use `trolleyNfcUid` for the separate UID lookup and operational trolley-scan examples.
+- Station summaries expose `quantityTotals` grouped by unit. Legacy scalar totals
+  are null for mixed units. Do not add kg and pieces together.
+
+The **PAD preparation and current work** folder makes role/channel choices explicit.
+Use a PC Style Configurator token for registered trolley-tag assignment (Tags and
+Trolleys modules required), then its PAD token to resolve a trolley and Link & Dispatch
+an owned READY lot. Set `replacementTrolleyId` for replacement before first acceptance.
+Preparation linking dispatches atomically; it does not use the separate operational
+POST /lots/{id}/dispatch request.
+
+Station 0 is created by backend startup independently of accounts and recipe processes.
+Existing setup is retained, and no manual Style Configurator station assignment is
+needed. Missing/inactive setup returns `STATION_ZERO_UNAVAILABLE`. The optional
+station administration examples now create/update normal production stations rather
+than trying to create a second preparation Station 0.
+
+For incoming work, log in again with `clientType=PAD` as the manager assigned to the
+lot's **current process**, then replace `accessToken` manually. GET /notifications uses
+`page`, `size`, optional `search` and exact `status` (not `limit`). New accounts or
+assignments after dispatch still see current active work through a read-only projection.
+It does not replay deliveries or duplicate an existing incoming notification. Later or
+unrelated station assignments do not receive the current work item.
+
+The environment also declares `trolleyImportId` and `importRevision` used by the existing
+Excel import requests. Copy the actual reviewed job ID and revision before confirmation.
+Set `storageTagId` for the storage-tag request and `reportId` from a saved report response.
+Set `storageTagId` for the storage-tag request and `reportId` from a saved report response.
+Credentials and token placeholders remain manual; no live secrets were added.

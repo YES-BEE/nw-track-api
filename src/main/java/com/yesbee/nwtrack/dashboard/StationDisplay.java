@@ -13,16 +13,17 @@ public final class StationDisplay {
     public enum Queue { INCOMING, CURRENT, READY_TO_DISPATCH }
     public record Station(UUID id, String code, String name) {}
     public record StyleScope(UUID styleId, String styleNumber, String productReference, String label) {}
-    public record Summary(long targetQuantity, long completedQuantity, long skippedQuantity,
-                          long pendingQuantity, long unknownQuantityLotCount, long inProcessLotCount,
-                          long delayedLotCount) {}
+    public record UnitTotal(String quantityUnit, BigDecimal targetQuantity, BigDecimal completedQuantity, BigDecimal skippedQuantity, BigDecimal pendingQuantity) {}
+    public record Summary(BigDecimal targetQuantity, BigDecimal completedQuantity, BigDecimal skippedQuantity,
+                          BigDecimal pendingQuantity, long unknownQuantityLotCount, long inProcessLotCount,
+                          long delayedLotCount, List<UnitTotal> quantityTotals) {}
     public record Location(String type, UUID id, String code, String name) {}
     public record Machine(UUID id, String name) {}
     public record Process(UUID executionId, UUID processId, String code, String name, String status) {}
     public record Timing(Long plannedDurationSeconds, Long activeElapsedSeconds, Long delaySeconds,
                          BigDecimal elapsedPlannedPercent, Long waitingSeconds) {}
     public record Lot(UUID lotId, UUID visitId, String lotNumber, UUID styleId, String styleNumber,
-                      Integer quantity, String lotStatus, Queue queue, String workStatus, String stationOutcome,
+                      BigDecimal quantity, String quantityUnit, String lotStatus, Queue queue, String workStatus, String stationOutcome,
                       Location location, Process process, List<Machine> activeMachines,
                       Station previousStation, Station nextStation, Timing timing, OffsetDateTime etaAt) {}
     public record DelayedLot(UUID lotId, String lotNumber, long delaySeconds) {}

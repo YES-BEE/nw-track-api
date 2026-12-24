@@ -9,23 +9,28 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 import com.yesbee.nwtrack.workflow.OperationsService;
 import java.util.Set;
+import java.math.BigDecimal;
+import com.yesbee.nwtrack.production.LotAllocationService;
 
 @Service
 public class QcService {
     private final JdbcTemplate jdbc;private final StationAccessService access;private final OperationsService operations;
     public QcService(JdbcTemplate jdbc,StationAccessService access,OperationsService operations){this.jdbc=jdbc;this.access=access;this.operations=operations;}
-    @Transactional public UUID completeExecution(UUID execution,int passed,int rejected,String remarks,UUID actor){
+    @Transactional public UUID completeExecution(UUID execution,int passed,int rejected,String remarks,UUID actor){return completeExecutionDecimal(execution,BigDecimal.valueOf(passed),BigDecimal.valueOf(rejected),remarks,actor);}
+    @Transactional public UUID completeExecutionDecimal(UUID execution,BigDecimal passed,BigDecimal rejected,String remarks,UUID actor){
         if(!operations.isFinalQuality(execution))throw new BusinessRuleException("QC_NOT_FINAL","Execution is not the final quality process");
         UUID lot=jdbc.queryForObject("select sv.lot_id from station_visits sv join process_executions pe on pe.station_visit_id=sv.id where pe.id=?",UUID.class,execution);
-        return complete(lot,rejected==0?"PASS":passed==0?"REJECT":"PARTIAL_REJECT",passed+rejected,passed,rejected,remarks,actor);
+        return completeDecimal(lot,rejected.signum()==0?"PASS":passed.signum()==0?"REJECT":"PARTIAL_REJECT",passed.add(rejected),passed,rejected,remarks,actor);
     }
-    @Transactional public UUID complete(UUID lotId,String outcome,int inspected,int good,int rejected,String reason,UUID actor){
-        Lot lot=jdbc.queryForObject("select l.quantity,l.style_id,l.status from lots l where l.id=? for update",(rs,n)->new Lot((Integer)rs.getObject(1),(UUID)rs.getObject(2),rs.getString(3)),lotId);
+    @Transactional public UUID complete(UUID lotId,String outcome,int inspected,int good,int rejected,String reason,UUID actor){return completeDecimal(lotId,outcome,BigDecimal.valueOf(inspected),BigDecimal.valueOf(good),BigDecimal.valueOf(rejected),reason,actor);}
+    @Transactional public UUID completeDecimal(UUID lotId,String outcome,BigDecimal inspected,BigDecimal good,BigDecimal rejected,String reason,UUID actor){
+        Lot lot=jdbc.queryForObject("select l.quantity,l.style_id,l.status,l.quantity_unit from lots l where l.id=? for update",(rs,n)->new Lot(rs.getBigDecimal(1),(UUID)rs.getObject(2),rs.getString(3),rs.getString(4)),lotId);
         if(lot==null)throw new BusinessRuleException("LOT_NOT_FOUND","Lot was not found");
         if("COMPLETED".equals(lot.status())||"CANCELLED".equals(lot.status()))throw new BusinessRuleException("LOT_TERMINAL","Lot is already terminal");
-        if(good<0||rejected<0||inspected<=0||(lot.quantity()!=null&&inspected!=lot.quantity())||(long)good+rejected!=inspected)throw new BusinessRuleException("QC_QUANTITY_MISMATCH","Passed plus rejected must equal the positive Lot quantity");
-        if(rejected>0&&(reason==null||reason.isBlank()))throw new BusinessRuleException("QC_REMARKS_REQUIRED","Remarks are required when pieces are rejected");
-        String expected=rejected==0?"PASS":good==0?"REJECT":"PARTIAL_REJECT";
+        LotAllocationService.quantity(inspected,lot.unit(),false);LotAllocationService.quantity(good,lot.unit(),true);LotAllocationService.quantity(rejected,lot.unit(),true);
+        if((lot.quantity()!=null&&inspected.compareTo(lot.quantity())!=0)||good.add(rejected).compareTo(inspected)!=0)throw new BusinessRuleException("QC_QUANTITY_MISMATCH","Passed plus rejected must equal the positive Lot quantity");
+        if(rejected.signum()>0&&(reason==null||reason.isBlank()))throw new BusinessRuleException("QC_REMARKS_REQUIRED","Remarks are required when pieces are rejected");
+        String expected=rejected.signum()==0?"PASS":good.signum()==0?"REJECT":"PARTIAL_REJECT";
         if(!expected.equals(outcome))throw new BusinessRuleException("QC_OUTCOME_MISMATCH","Outcome does not match the passed and rejected quantities");
         if(!Set.of("PASS","PARTIAL_REJECT","REJECT").contains(outcome))throw new BusinessRuleException("QC_OUTCOME_INVALID","Unknown QC outcome");
         UUID finalExecution=jdbc.queryForObject("select pe.id from process_executions pe join station_visits sv on sv.id=pe.station_visit_id join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? order by lr.sequence_no desc,pe.sequence_no desc limit 1",UUID.class,lotId);
@@ -50,5 +55,5 @@ public class QcService {
         if(open!=null&&open==0)jdbc.update("update styles set status='COMPLETED',version=version+1 where id=?",lot.styleId());
         return inspectionId;
     }
-    private record Lot(Integer quantity,UUID styleId,String status){}
+    private record Lot(BigDecimal quantity,UUID styleId,String status,String unit){}
 }

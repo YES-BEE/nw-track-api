@@ -1252,8 +1252,8 @@ class PostgresWorkflowIntegrationTest {
     @Test void styleConfiguratorCanManageProcessesTagsAndStorageOnPc()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString().substring(0,8),username="config-manager-"+suffix;
         assertThat(call("POST","/api/v1/users",Map.of("username",username,"displayName","Configurator","initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
-        String token=login(username,"PC"),processUid="CFG-P-"+suffix,storageUid="CFG-S-"+suffix,spareUid="CFG-T-"+suffix;
-        for(String uid:List.of(processUid,storageUid,spareUid))
+        String token=login(username,"PC"),processUid="CFG-P-"+suffix,storageUid="CFG-S-"+suffix,spareUid="CFG-T-"+suffix,trolleyUid="CFG-TR-"+suffix;
+        for(String uid:List.of(processUid,storageUid,spareUid,trolleyUid))
             assertThat(call("POST","/api/v1/nfc-tags",Map.of("name",uid,"uid",uid),token).status()).isEqualTo(200);
 
         Reply process=call("POST","/api/v1/processes",Map.of(
@@ -1264,6 +1264,17 @@ class PostgresWorkflowIntegrationTest {
             "stationReference","CFG-ST-"+suffix,"code","CFG-A-"+suffix,"name","Configured area",
             "nfcUid",storageUid),token);
         assertThat(area.status()).as(area.body().toString()).isEqualTo(200);
+
+        String trolleyTag=jdbc.queryForObject("select id::text from nfc_tags where uid=?",String.class,trolleyUid.toUpperCase(Locale.ROOT));
+        Reply trolley=call("POST","/api/v1/trolleys",Map.of("code","CFG-TR-"+suffix),token);
+        assertThat(trolley.status()).as(trolley.body().toString()).isEqualTo(200);
+        Reply assigned=call("PUT","/api/v1/nfc-assignments/"+trolleyTag,Map.of("assetType","TROLLEY","assetId",trolley.body().path("id").asText(),"reason","Portal trolley tag assignment"),token);
+        assertThat(assigned.status()).as(assigned.body().toString()).isEqualTo(200);
+        assertThat(assigned.body().path("trolley_id").asText()).isEqualTo(trolley.body().path("id").asText());
+        assertThat(call("GET","/api/v1/nfc-assignments/"+trolleyTag+"/history",null,token).status()).isEqualTo(200);
+        assertThat(call("DELETE","/api/v1/nfc-assignments/"+trolleyTag,Map.of("reason","Portal trolley tag removal"),token).status()).isEqualTo(200);
+        Reply reassigned=call("PUT","/api/v1/nfc-assignments/"+trolleyTag,Map.of("assetType","TROLLEY","assetId",trolley.body().path("id").asText(),"reason","Portal trolley tag reassignment"),token);
+        assertThat(reassigned.status()).as(reassigned.body().toString()).isEqualTo(200);
         String spareId=jdbc.queryForObject("select id::text from nfc_tags where uid=?",String.class,spareUid.toUpperCase(Locale.ROOT));
         assertThat(call("PUT","/api/v1/nfc-tags/"+spareId,Map.of("name","Updated tag","uid",spareUid),token).status()).isEqualTo(200);
         assertThat(call("DELETE","/api/v1/nfc-tags/"+spareId,null,token).status()).isEqualTo(200);
