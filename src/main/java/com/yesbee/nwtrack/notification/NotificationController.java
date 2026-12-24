@@ -14,14 +14,18 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
 
 @RestController @RequestMapping("/api/v1/notifications") @Tag(name="Notifications")
 public class NotificationController {
-    private final JdbcTemplate jdbc;private final ActorResolver actors;private final com.fasterxml.jackson.databind.ObjectMapper json;
-    public NotificationController(JdbcTemplate jdbc,ActorResolver actors,com.fasterxml.jackson.databind.ObjectMapper json){this.jdbc=jdbc;this.actors=actors;this.json=json;}
+    private final JdbcTemplate jdbc;private final ActorResolver actors;private final ObjectMapper json;
+    public NotificationController(JdbcTemplate jdbc,ActorResolver actors,ObjectMapper json){this.jdbc=jdbc;this.actors=actors;this.json=json;}
     @GetMapping public ApiPage<Map<String,Object>> mine(@AuthenticationPrincipal Jwt jwt,@RequestParam MultiValueMap<String,String> parameters){
         LotStatusFilter filter=LotStatusFilter.parse(parameters.get("status"));
-        List<Object> args=new java.util.ArrayList<>();args.add(actors.id(jwt));args.addAll(filter.values());
-        return Pages.query(jdbc,"select n.id,n.event_type,"+NotificationService.livePayload(true)+" payload,n.created_at,n.delivered_at from notifications n "+NotificationService.LIVE_JOIN+NotificationService.LIVE_COLUMNS+" where n.recipient_user_id=? and "+filter.predicate("l.status")+" order by n.created_at desc,n.id",args.toArray()).map(row->{try{row.put("payload",json.readValue(row.get("payload").toString(),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}));return row;}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}});
+        List<Object> args=new ArrayList<>();args.add(actors.id(jwt));args.addAll(filter.values());
+        return Pages.query(jdbc,"select n.id,n.event_type,"+NotificationService.livePayload(true)+" payload,n.created_at,n.delivered_at from notifications n "+NotificationService.LIVE_JOIN+NotificationService.LIVE_COLUMNS+" where n.recipient_user_id=? and "+filter.predicate("l.status")+" order by n.created_at desc,n.id",args.toArray()).map(row->{try{row.put("payload",json.readValue(row.get("payload").toString(),new TypeReference<Map<String,Object>>(){}));return row;}catch(JsonProcessingException e){throw new IllegalStateException(e);}});
     }
 }

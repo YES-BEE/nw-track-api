@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.*;
 import com.yesbee.nwtrack.shared.ApiPage;
 import com.yesbee.nwtrack.shared.Pages;
+import org.springframework.security.access.AccessDeniedException;
 
 @RestController @RequestMapping("/api/v1/access-roles")
 public class RoleController {
@@ -32,7 +33,7 @@ public class RoleController {
         return view(jdbc.queryForMap(ROLE_SELECT+" where id=?",id));
     }
     @PutMapping("/{code}") @Transactional public ApiPage<Map<String,Object>> update(@PathVariable String code,@Valid @RequestBody RoleCommand r){
-        if(code.equals("NW")&&!access.role().equals("NW"))throw new org.springframework.security.access.AccessDeniedException("Only NW users can manage the NW role");
+        if(code.equals("NW")&&!access.role().equals("NW"))throw new AccessDeniedException("Only NW users can manage the NW role");
         var role=jdbc.queryForMap("select id,pc_access,pad_access from roles where code=? and active for update",code);UUID id=(UUID)role.get("id");
         var before=snapshot(id);
         if(r.modules()==null&&r.permissions()==null)throw new IllegalArgumentException("modules or permissions is required");
@@ -72,7 +73,7 @@ public class RoleController {
         if(permissions.contains("STYLES"))result.add("styles");if(permissions.contains("USERS"))result.add("users");if(permissions.contains("ROLES"))result.add("roles");return result;
     }
     private void protect(String code){
-        if("NW".equals(code)&&!"NW".equals(access.role()))throw new org.springframework.security.access.AccessDeniedException("Only NW users can manage the NW role");
+        if("NW".equals(code)&&!"NW".equals(access.role()))throw new AccessDeniedException("Only NW users can manage the NW role");
     }
     private Map<String,Object> snapshot(UUID id){
         var result=new LinkedHashMap<>(view(jdbc.queryForMap(ROLE_SELECT+" where id=?",id)));

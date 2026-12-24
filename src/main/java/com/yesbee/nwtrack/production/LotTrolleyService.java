@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.yesbee.nwtrack.auth.AccessPolicy;
 
 @Service
 public class LotTrolleyService {
@@ -17,9 +18,9 @@ public class LotTrolleyService {
     private final JdbcTemplate jdbc;
     private final OperationsService operations;
     private final TrolleyAssignmentService assignments;
-    private final com.yesbee.nwtrack.auth.AccessPolicy access;
+    private final AccessPolicy access;
 
-    public LotTrolleyService(JdbcTemplate jdbc, OperationsService operations, TrolleyAssignmentService assignments, com.yesbee.nwtrack.auth.AccessPolicy access) {
+    public LotTrolleyService(JdbcTemplate jdbc, OperationsService operations, TrolleyAssignmentService assignments, AccessPolicy access) {
         this.jdbc = jdbc;
         this.operations = operations;
         this.assignments = assignments;

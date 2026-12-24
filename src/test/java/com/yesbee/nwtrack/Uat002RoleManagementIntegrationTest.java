@@ -18,6 +18,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yesbee.nwtrack.auth.AccessPolicy;
+import org.flywaydb.core.Flyway;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
@@ -34,7 +37,7 @@ class Uat002RoleManagementIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired PasswordEncoder passwords;
     @Autowired AccessTokenService tokens;
-    @Autowired com.yesbee.nwtrack.auth.AccessPolicy access;
+    @Autowired AccessPolicy access;
     @Autowired TransactionTemplate transaction;
     @LocalServerPort int port;
     record Reply(int status,JsonNode body){}
@@ -116,14 +119,14 @@ class Uat002RoleManagementIntegrationTest {
     @Test void upgradingCustomRolesKeepsHistoryAndRevokesOldSessions(){
         String schema="uat002_upgrade_"+UUID.randomUUID().toString().replace("-","");
         String url=postgres.getJdbcUrl()+(postgres.getJdbcUrl().contains("?")?"&":"?")+"currentSchema="+schema;
-        var source=new org.springframework.jdbc.datasource.DriverManagerDataSource(url,postgres.getUsername(),postgres.getPassword());
-        org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("24").load().migrate();
+        var source=new DriverManagerDataSource(url,postgres.getUsername(),postgres.getPassword());
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("24").load().migrate();
         var old=new JdbcTemplate(source);UUID role=UUID.randomUUID(),user=UUID.randomUUID();
         old.update("insert into roles(id,code,name,built_in,pc_access,pad_access) values (?,?,'Legacy custom',false,true,true)",role,"CUSTOM_"+UUID.randomUUID().toString().replace("-",""));
         old.update("insert into users(id,username,display_name,password_hash) values (?,'legacy','Legacy','not-a-login-credential')",user);
         old.update("insert into user_roles values (?,?)",user,role);
         old.update("insert into refresh_tokens(id,user_id,token_hash,expires_at,client_type) values (?,?,'legacy-hash',now()+interval '1 day','PAD')",UUID.randomUUID(),user);
-        org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
         assertThat(old.queryForObject("select pad_access from roles where id=?",Boolean.class,role)).isFalse();
         assertThat(old.queryForObject("select access_version from roles where id=?",Long.class,role)).isEqualTo(1L);
         assertThat(old.queryForObject("select count(*) from refresh_tokens where user_id=? and revoked_at is not null",Integer.class,user)).isEqualTo(1);

@@ -18,6 +18,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yesbee.nwtrack.auth.AccessPolicy;
+import org.assertj.core.api.Assertions;
+import org.springframework.security.access.AccessDeniedException;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
@@ -34,7 +37,7 @@ class Uat001UserManagementIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired PasswordEncoder passwords;
     @Autowired AccessTokenService tokens;
-    @Autowired com.yesbee.nwtrack.auth.AccessPolicy access;
+    @Autowired AccessPolicy access;
     @Autowired TransactionTemplate transaction;
     @LocalServerPort int port;
     record Reply(int status,JsonNode body){}
@@ -153,6 +156,6 @@ class Uat001UserManagementIntegrationTest {
         assertThat(accepted.status()).as(accepted.body().toString()).isEqualTo(400);
         assertThat(call("GET","/users/"+user,null,pc).body().path("stationAssignments").size()).isZero();
         access.station(user,zero,true);
-        org.assertj.core.api.Assertions.assertThatThrownBy(()->access.station(user,other,true)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        Assertions.assertThatThrownBy(()->access.station(user,other,true)).isInstanceOf(AccessDeniedException.class);
     }
 }

@@ -15,8 +15,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
-@RestController @RequestMapping("/api/v1/users") @io.swagger.v3.oas.annotations.tags.Tag(name="Users")
+@RestController @RequestMapping("/api/v1/users") @Tag(name="Users")
 public class UserController {
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwords;

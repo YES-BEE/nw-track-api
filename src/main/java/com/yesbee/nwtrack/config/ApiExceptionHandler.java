@@ -16,6 +16,8 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import com.yesbee.nwtrack.auth.AccessChangedException;
+import org.springframework.security.authentication.DisabledException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -45,7 +47,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(AuthenticationException.class)
     ProblemDetail unauthorized(AuthenticationException ex) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
-        detail.setTitle("Authentication failed"); detail.setProperty("code", ex instanceof org.springframework.security.authentication.DisabledException ? "ACCOUNT_DEACTIVATED" : ex instanceof com.yesbee.nwtrack.auth.AccessChangedException ? "ACCESS_CHANGED" : "AUTHENTICATION_FAILED"); return detail;
+        detail.setTitle("Authentication failed"); detail.setProperty("code", ex instanceof DisabledException ? "ACCOUNT_DEACTIVATED" : ex instanceof AccessChangedException ? "ACCESS_CHANGED" : "AUTHENTICATION_FAILED"); return detail;
     }
     @ExceptionHandler(BusinessRuleException.class)
     ProblemDetail businessRule(BusinessRuleException ex, HttpServletRequest request) {

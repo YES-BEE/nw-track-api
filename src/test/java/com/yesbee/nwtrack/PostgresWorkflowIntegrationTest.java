@@ -60,6 +60,15 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy;
+import com.yesbee.nwtrack.shared.ApiPage;
+import java.util.Objects;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -369,11 +378,11 @@ class PostgresWorkflowIntegrationTest {
         if(!existing.isEmpty())return existing.getFirst();
         return jdbc.queryForObject("insert into stations(code,name,is_station_zero) values ('S0','Station 0',true) returning id",UUID.class);
     }
-    private com.yesbee.nwtrack.shared.ApiPage<Map<String,Object>> incomingAsAdmin(UUID station)throws Exception{
-        var context=org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(tokenDecoder.decode(login("admin","PC"))));
-        org.springframework.security.core.context.SecurityContextHolder.setContext(context);
-        try{return operationsController.incoming(station);}finally{org.springframework.security.core.context.SecurityContextHolder.clearContext();}
+    private ApiPage<Map<String,Object>> incomingAsAdmin(UUID station)throws Exception{
+        var context=SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new JwtAuthenticationToken(tokenDecoder.decode(login("admin","PC"))));
+        SecurityContextHolder.setContext(context);
+        try{return operationsController.incoming(station);}finally{SecurityContextHolder.clearContext();}
     }
 
     private BackendFixture givenDispatchedLot(String mode) {
@@ -734,7 +743,7 @@ class PostgresWorkflowIntegrationTest {
         UUID user=givenAssignedRecipient(f,admin),subsequent=givenAssignedRecipient(f,admin);
         jdbc.update("update user_process_assignments set process_id=? where user_id=?",f.secondProcess(),subsequent);
         String username=jdbc.queryForObject("select username from users where id=?",String.class,user);
-        var messaging=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        var messaging=Mockito.mock(SimpMessagingTemplate.class);
         var service=new NotificationService(jdbc,json,messaging);
         service.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station()));
         JsonNode saved=json.readTree(jdbc.queryForObject("select payload::text from notifications where recipient_user_id=? and payload->>'lotId'=?",String.class,user,f.lot().toString()));
@@ -743,11 +752,11 @@ class PostgresWorkflowIntegrationTest {
         JsonNode later=json.readTree(jdbc.queryForObject("select payload::text from notifications where recipient_user_id=? and payload->>'lotId'=?",String.class,subsequent,f.lot().toString()));
         assertThat(later.path("processExecutions").size()).isEqualTo(1);
         assertThat(later.path("processExecutions").get(0).path("process_id").asText()).isEqualTo(f.secondProcess().toString());
-        var direct=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSendToUser(org.mockito.ArgumentMatchers.eq(username),org.mockito.ArgumentMatchers.eq("/queue/events"),direct.capture());
+        var direct=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSendToUser(ArgumentMatchers.eq(username),ArgumentMatchers.eq("/queue/events"),direct.capture());
         assertThat(json.valueToTree(direct.getValue()).path("processExecutions").size()).isEqualTo(1);
-        var topic=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSend(org.mockito.ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
+        var topic=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSend(ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
         assertThat(json.valueToTree(topic.getValue()).path("processExecutions").size()).isEqualTo(2);
         String token=login(username,"PAD");
         jdbc.update("update user_process_assignments set active_on_shift=false where user_id=?",user);
@@ -756,10 +765,10 @@ class PostgresWorkflowIntegrationTest {
         assertThat(rest.path("processExecutions").size()).isEqualTo(1);
         assertThat(rest.path("processExecutions").get(0).path("status").asText()).isEqualTo("SKIPPED");
         assertThat(rest.path("currentProcessId").asText()).isEqualTo(f.secondProcess().toString());
-        org.mockito.Mockito.clearInvocations(messaging);
+        Mockito.clearInvocations(messaging);
         service.lotUpdated(f.lot());
-        var update=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSendToUser(org.mockito.ArgumentMatchers.eq(username),org.mockito.ArgumentMatchers.eq("/queue/events"),update.capture());
+        var update=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSendToUser(ArgumentMatchers.eq(username),ArgumentMatchers.eq("/queue/events"),update.capture());
         assertThat(json.valueToTree(update.getValue()).path("processExecutions").size()).isEqualTo(1);
         for(String role:List.of("NW","ADMIN_IT","PRODUCTION_MANAGER","TOP_MANAGER")){
             jdbc.update("update user_roles set role_id=(select id from roles where code=?) where user_id=?",role,user);
@@ -780,7 +789,7 @@ class PostgresWorkflowIntegrationTest {
         UUID area=UUID.randomUUID(),unit=UUID.randomUUID();
         jdbc.update("insert into storage_locations(id,code,name,active) values (?,?,'Rack 1',false)",unit,"RACK-"+unit);
         jdbc.update("update lots set current_location_type='STORAGE',current_location_id=? where id=?",unit,f.lot());
-        var messaging=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        var messaging=Mockito.mock(SimpMessagingTemplate.class);
         var service=new NotificationService(jdbc,json,messaging);
         service.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station()));
         jdbc.update("update notifications set payload=payload || '{\"storageUnitName\":\"STALE\"}'::jsonb where recipient_user_id=?",user);
@@ -789,12 +798,12 @@ class PostgresWorkflowIntegrationTest {
         assertThat(stored.path("storageUnitName").asText()).isEqualTo("Rack 1");
         assertThat(stored.path("storageUnitCode").asText()).isEqualTo("RACK-"+unit);
         jdbc.update("update lots set current_location_type='PROCESS_AREA',current_location_id=? where id=?",f.station(),f.lot());
-        org.mockito.Mockito.clearInvocations(messaging);
+        Mockito.clearInvocations(messaging);
         service.lotUpdated(f.lot());
-        var direct=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSendToUser(org.mockito.ArgumentMatchers.eq(username),org.mockito.ArgumentMatchers.eq("/queue/events"),direct.capture());
-        var topic=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSend(org.mockito.ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
+        var direct=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSendToUser(ArgumentMatchers.eq(username),ArgumentMatchers.eq("/queue/events"),direct.capture());
+        var topic=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSend(ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
         JsonNode rest=call("GET","/api/v1/notifications?search="+f.lot(),null,token).body().path("items").get(0).path("payload");
         for(JsonNode payload:List.of(rest,json.valueToTree(direct.getValue()),json.valueToTree(topic.getValue())))
             for(String label:List.of("storageUnitName","storageUnitCode")){
@@ -1441,11 +1450,11 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/styles",null,pad).body().get("totalElements").asInt()).isEqualTo(1);
         assertThat(call("GET",styleLots,null,pad).body().get("totalElements").asInt()).isEqualTo(4);
         assertThat(call("GET",styleLots,null,otherPad).status()).isEqualTo(403);
-        assertThat(call("POST","/api/v1/nfc/resolve",java.util.Map.of("uid",uid),pad).status()).isEqualTo(200);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",uid),pad).status()).isEqualTo(200);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
         String padLot=initial.body().get("items").get(1).get("id").asText();
-        String padTrolley=call("POST","/api/v1/trolleys",java.util.Map.of("code","PAD-T-"+suffix),admin).body().get("id").asText();
-        assertThat(call("PUT","/api/v1/lots/"+padLot+"/trolley",java.util.Map.of("trolleyId",padTrolley),pad).status()).isEqualTo(200);
+        String padTrolley=call("POST","/api/v1/trolleys",Map.of("code","PAD-T-"+suffix),admin).body().get("id").asText();
+        assertThat(call("PUT","/api/v1/lots/"+padLot+"/trolley",Map.of("trolleyId",padTrolley),pad).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select status from lots where id=?::uuid",String.class,padLot)).isEqualTo("DISPATCHED");
         assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=?::uuid and event_type='INCOMING_LOT'",Integer.class,padLot)).isEqualTo(1);
         jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) select ?,id,'INCOMING_LOT',jsonb_build_object('lotId',?,'lotStatus','OLD') from users where username=?",UUID.randomUUID(),padLot,owner);
@@ -1454,16 +1463,16 @@ class PostgresWorkflowIntegrationTest {
         assertThat(live.body().get("items").get(0).get("payload").get("lotStatus").asText()).isEqualTo("DISPATCHED");
         jdbc.update("update lots set version=version+1 where id=?::uuid",padLot);
         assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=?::uuid and event_type='LOT_UPDATED'",Integer.class,padLot)).isGreaterThan(0);
-        assertThat(call("POST",lotPath+"/trolley-link",java.util.Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
+        assertThat(call("POST",lotPath+"/trolley-link",Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
         assertThat(call("POST",lotPath+"/dispatch",null,pad).status()).isEqualTo(403);
         String pcLot=additional.body().get("items").get(1).get("id").asText();
-        String pcTrolley=call("POST","/api/v1/trolleys",java.util.Map.of("code","PC-T-"+suffix),admin).body().get("id").asText();
-        assertThat(call("PUT","/api/v1/lots/"+pcLot+"/trolley",java.util.Map.of("trolleyId",pcTrolley),creator).status()).isEqualTo(200);
+        String pcTrolley=call("POST","/api/v1/trolleys",Map.of("code","PC-T-"+suffix),admin).body().get("id").asText();
+        assertThat(call("PUT","/api/v1/lots/"+pcLot+"/trolley",Map.of("trolleyId",pcTrolley),creator).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select status from lots where id=?::uuid",String.class,pcLot)).isEqualTo("DISPATCHED");
         assertThat(call("GET","/api/v1/trolleys/available",null,creator).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/trolleys",null,creator).status()).isEqualTo(200);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),outsider).status()).isEqualTo(403);
-        Reply mapped=call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),admin);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),outsider).status()).isEqualTo(403);
+        Reply mapped=call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),admin);
         assertThat(mapped.status()).as(mapped.body().toString()).isEqualTo(200);
         assertThat(mapped.body().get("trolley_id").asText()).isEqualTo(trolleyId);
         String second=additional.body().get("items").get(0).get("id").asText();
@@ -1473,9 +1482,9 @@ class PostgresWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("select status from trolleys where id=?::uuid",String.class,trolleyId)).isEqualTo("AVAILABLE");
         assertThat(call("DELETE",lotPath+"/trolley",null,admin).status()).isEqualTo(200);
         jdbc.update("update trolleys set active=false where id=?::uuid",trolleyId);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(409);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(409);
         jdbc.update("update trolleys set active=true where id=?::uuid",trolleyId);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(200);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(200);
         jdbc.update("update lots set status='DISPATCHED' where id=?::uuid",lotId);
         assertThat(call("DELETE",lotPath+"/trolley",null,creator).status()).isEqualTo(409);
         assertThat(call("POST",lotPath+"/dispatch",null,creator).status()).isEqualTo(403);
@@ -1483,7 +1492,7 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void styleConfiguratorPadManagesTagsForAllAssetTypes()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString(),user="tag-pad-"+suffix;
-        assertThat(call("POST","/api/v1/users",java.util.Map.of("username",user,"displayName",user,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",Map.of("username",user,"displayName",user,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
         String pad=login(user,"PAD");
         UUID station=UUID.randomUUID(),process=UUID.randomUUID(),deviceProcess=UUID.randomUUID(),machine=UUID.randomUUID(),area=UUID.randomUUID(),unit=UUID.randomUUID(),trolley=UUID.randomUUID();
         jdbc.update("insert into stations(id,code,name) values (?,?,?)",station,"TP-S-"+suffix,"Station");
@@ -1494,23 +1503,23 @@ class PostgresWorkflowIntegrationTest {
         for(String path:List.of("/api/v1/stations","/api/v1/processes","/api/v1/machines","/api/v1/storage-units","/api/v1/storage-units/"+unit,"/api/v1/storage-locations","/api/v1/trolleys"))
             assertThat(call("GET",path,null,pad).status()).as(path).isEqualTo(200);
         String uid=("TAG-"+suffix).toUpperCase();
-        Reply created=call("POST","/api/v1/nfc-tags",java.util.Map.of("uid",uid,"name","Scanned "+suffix),pad);
+        Reply created=call("POST","/api/v1/nfc-tags",Map.of("uid",uid,"name","Scanned "+suffix),pad);
         assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
         String tag=created.body().get("id").asText();
         assertThat(call("GET","/api/v1/nfc-tags/"+tag,null,pad).status()).isEqualTo(200);
-        assertThat(call("PUT","/api/v1/nfc-tags/"+tag,java.util.Map.of("uid",uid,"name","Updated "+suffix),pad).status()).isEqualTo(200);
-        var targets=java.util.Map.of("TROLLEY",trolley,"STATION",station,"PROCESS",process,"MACHINE",machine,"STORAGE_UNIT",unit);
+        assertThat(call("PUT","/api/v1/nfc-tags/"+tag,Map.of("uid",uid,"name","Updated "+suffix),pad).status()).isEqualTo(200);
+        var targets=Map.of("TROLLEY",trolley,"STATION",station,"PROCESS",process,"MACHINE",machine,"STORAGE_UNIT",unit);
         for(var target:targets.entrySet()){
-            Reply assigned=call("PUT","/api/v1/nfc-assignments/"+tag,java.util.Map.of("assetType",target.getKey(),"assetId",target.getValue(),"reason","Scanned tag"),pad);
+            Reply assigned=call("PUT","/api/v1/nfc-assignments/"+tag,Map.of("assetType",target.getKey(),"assetId",target.getValue(),"reason","Scanned tag"),pad);
             assertThat(assigned.status()).as(target.getKey()+" "+assigned.body()).isEqualTo(200);
             if("STORAGE_UNIT".equals(target.getKey()))jdbc.update("update storage_locations set active=true where id=?",unit);
-            assertThat(call("POST","/api/v1/nfc/resolve",java.util.Map.of("uid",uid),pad).status()).isEqualTo(200);
+            assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",uid),pad).status()).isEqualTo(200);
             if("STORAGE_UNIT".equals(target.getKey()))jdbc.update("update storage_locations set active=false where id=?",unit);
         }
         assertThat(call("GET","/api/v1/nfc-assignments/"+tag+"/history",null,pad).body().get("totalElements").asInt()).isEqualTo(5);
-        assertThat(call("DELETE","/api/v1/nfc-assignments/"+tag,java.util.Map.of("reason","Replace tag"),pad).status()).isEqualTo(200);
+        assertThat(call("DELETE","/api/v1/nfc-assignments/"+tag,Map.of("reason","Replace tag"),pad).status()).isEqualTo(200);
         assertThat(call("DELETE","/api/v1/nfc-tags/"+tag,null,pad).status()).isEqualTo(200);
-        assertThat(call("POST","/api/v1/stations",java.util.Map.of("code","NO","name","No","stationType","PRODUCTION"),pad).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/stations",Map.of("code","NO","name","No","stationType","PRODUCTION"),pad).status()).isEqualTo(403);
     }
 
     @Test void lotQuantityEditingEnforcesOwnershipStagesAndAuditHistory()throws Exception{
@@ -2010,7 +2019,7 @@ class PostgresWorkflowIntegrationTest {
             }
             for(String file:List.of("V12__reports_and_analysis.sql","V13__demo_role_access.sql")) {
                 try(var original=getClass().getResourceAsStream("/db/deployed-v13/"+file)) {
-                    Files.copy(java.util.Objects.requireNonNull(original),historical.resolve(file));
+                    Files.copy(Objects.requireNonNull(original),historical.resolve(file));
                 }
             }
             for(String deployed:List.of("12","13","14","17")) {
@@ -2060,11 +2069,11 @@ class PostgresWorkflowIntegrationTest {
             var before=old.queryForList("select version,description,script,checksum from flyway_schema_history where version::integer<=16 order by installed_rank");
             old.update("update report_categories set display_name='Existing factory report' where report_key='style-lot-production'");
             var flyway=Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load();
-            com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy.migrate(flyway);
+            LegacyFlywayMigrationStrategy.migrate(flyway);
             assertThat(old.queryForList("select version,description,script,checksum from flyway_schema_history where version::integer<=16 order by installed_rank")).isEqualTo(before);
             assertThat(old.queryForObject("select display_name from report_categories where report_key='style-lot-production'",String.class)).isEqualTo("Existing factory report");
             assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('17','18') and success",Integer.class)).isEqualTo(2);
-            com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy.migrate(flyway);
+            LegacyFlywayMigrationStrategy.migrate(flyway);
             assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('17','18')",Integer.class)).isEqualTo(2);
         } finally {
             try(var files=Files.list(historical)) { for(Path file:files.toList()) Files.delete(file); }
@@ -2074,16 +2083,16 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void preservesDeployedReportHistoryWhenApplyingForwardPadAndTagGrants(){
         String schema="station_upgrade_"+UUID.randomUUID().toString().replace("-","");
-        var source=new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
-        org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
-        var upgraded=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+        var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
+        var upgraded=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
         assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
         assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
         upgraded.update("update roles set pad_access=false where code='STYLE_CONFIGURATOR'");
         upgraded.update("delete from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR') and module_key in ('tags','trolleys')");
         upgraded.update("insert into app_modules(key,name) values ('factory_custom','Factory custom module')");
         upgraded.update("insert into role_modules(role_id,module_key) select id,'factory_custom' from roles where code='STYLE_CONFIGURATOR'");
-        org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
         assertThat(upgraded.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
         assertThat(upgraded.queryForObject("select count(*) from role_modules rm join roles r on r.id=rm.role_id where r.code='STYLE_CONFIGURATOR' and rm.module_key in ('tags','trolleys')",Integer.class)).isEqualTo(2);
         assertThat(upgraded.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
@@ -2155,11 +2164,11 @@ class PostgresWorkflowIntegrationTest {
             assertThat(payload.get("currentProcessId").asText()).isEqualTo(p2.toString());
             assertThat(payload.get("currentStepSequence").asInt()).isEqualTo(2);
         }
-        var message=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
-        new com.yesbee.nwtrack.notification.NotificationService(jdbc,json,message).lotUpdated(lot);
-        var sent=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(message,org.mockito.Mockito.times(2)).convertAndSendToUser(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq("/queue/events"),sent.capture());
-        for(Object body:sent.getAllValues()){java.util.Map<?,?> payload=(java.util.Map<?,?>)body;assertThat(payload.get("destinationStationId")).isEqualTo(qcStation.toString());assertThat(payload.get("destinationStation")).isEqualTo("QC");}
+        var message=Mockito.mock(SimpMessagingTemplate.class);
+        new NotificationService(jdbc,json,message).lotUpdated(lot);
+        var sent=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(message,Mockito.times(2)).convertAndSendToUser(ArgumentMatchers.anyString(),ArgumentMatchers.eq("/queue/events"),sent.capture());
+        for(Object body:sent.getAllValues()){Map<?,?> payload=(Map<?,?>)body;assertThat(payload.get("destinationStationId")).isEqualTo(qcStation.toString());assertThat(payload.get("destinationStation")).isEqualTo("QC");}
         UUID qcVisit=jdbc.queryForObject("select sv.id from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and lr.sequence_no=2",UUID.class,lot);
         UUID qcExecution=jdbc.queryForObject("select id from process_executions where station_visit_id=?",UUID.class,qcVisit);
         nfc.registerAndAssign("PROC-P2-IT","PROCESS",p2,actor,"integration test");

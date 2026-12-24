@@ -21,6 +21,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.authentication.DisabledException;
 
 @RestController @RequestMapping("/api/v1/auth") @Tag(name="Authentication sessions")
 public class SessionController {
@@ -60,7 +61,7 @@ public class SessionController {
     @PostMapping("/refresh") @Transactional
     public AuthController.TokenResponse refresh(@Valid @RequestBody RefreshRequest r) {
         var disabled=jdbc.queryForObject("select count(*) from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.expires_at>now() and not u.enabled",Integer.class,hash(r.refreshToken()));
-        if(disabled!=null&&disabled>0)throw new org.springframework.security.authentication.DisabledException("Your account has been deactivated");
+        if(disabled!=null&&disabled>0)throw new DisabledException("Your account has been deactivated");
         if(jdbc.queryForObject("select count(*) from refresh_tokens rt join user_roles ur on ur.user_id=rt.user_id join roles r on r.id=ur.role_id where rt.token_hash=? and rt.expires_at>now() and rt.role_access_version<>r.access_version",Integer.class,hash(r.refreshToken()))>0)throw new AccessChangedException();
         var sessions=jdbc.query("select rt.id,u.id,u.username,rt.client_type,rt.role_access_version from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled",(rs,n)->new SessionRow((UUID)rs.getObject(1),(UUID)rs.getObject(2),rs.getString(3),rs.getString(4),rs.getLong(5)),hash(r.refreshToken()));
         if(sessions.isEmpty())throw new BadCredentialsException("Refresh token is invalid or expired");
