@@ -22,7 +22,14 @@ public class CredentialTokenValidator implements OAuth2TokenValidator<Jwt> {
                 if(disabled!=null&&disabled>0)return OAuth2TokenValidatorResult.failure(new OAuth2Error("ACCOUNT_DEACTIVATED","Your account has been deactivated",null));
                 Integer matches = jdbc.queryForObject("select count(*) from users where id=? and lower(username)=lower(?) and enabled and credential_version=?",
                         Integer.class,id,token.getSubject(),number.longValue());
-                if (matches != null && matches == 1) return OAuth2TokenValidatorResult.success();
+                if (matches != null && matches == 1) {
+                    Object roleVersion=token.getClaim("roleVersion");
+                    if(roleVersion!=null&&!(roleVersion instanceof Number))return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token","Invalid session version",null));
+                    long issued=roleVersion==null?0:((Number)roleVersion).longValue();
+                    Integer current=jdbc.queryForObject("select count(*) from user_roles ur join roles r on r.id=ur.role_id where ur.user_id=? and r.active and r.access_version=?",Integer.class,id,issued);
+                    if(current!=null&&current==1)return OAuth2TokenValidatorResult.success();
+                    return OAuth2TokenValidatorResult.failure(new OAuth2Error("ACCESS_CHANGED",AccessChangedException.MESSAGE,null));
+                }
             } catch (IllegalArgumentException ignored) {
                 // Invalid account identifiers cannot represent an authenticated session.
             }

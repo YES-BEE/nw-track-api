@@ -54,25 +54,26 @@ public class SessionController {
         if(policy.requiresChange(userId))
             throw new AccessDeniedException("Change your initial or reset credential first");
         String raw=randomToken(); UUID id=UUID.randomUUID();
-        OffsetDateTime expires=jdbc.queryForObject("insert into refresh_tokens(id,user_id,token_hash,expires_at,client_type) values (?,?,?,now()+interval '7 days',?) returning expires_at",OffsetDateTime.class,id,userId,hash(raw),jwt.getClaimAsString("clientType"));
+        OffsetDateTime expires=jdbc.queryForObject("insert into refresh_tokens(id,user_id,token_hash,expires_at,client_type,role_access_version) values (?,?,?,now()+interval '7 days',?,?) returning expires_at",OffsetDateTime.class,id,userId,hash(raw),jwt.getClaimAsString("clientType"),jwt.getClaim("roleVersion")==null?0:((Number)jwt.getClaim("roleVersion")).longValue());
         return new RefreshResponse(raw,expires);
     }
     @PostMapping("/refresh") @Transactional
     public AuthController.TokenResponse refresh(@Valid @RequestBody RefreshRequest r) {
         var disabled=jdbc.queryForObject("select count(*) from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.expires_at>now() and not u.enabled",Integer.class,hash(r.refreshToken()));
         if(disabled!=null&&disabled>0)throw new org.springframework.security.authentication.DisabledException("Your account has been deactivated");
-        var sessions=jdbc.query("select rt.id,u.id,u.username,rt.client_type from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled",(rs,n)->new SessionRow((UUID)rs.getObject(1),(UUID)rs.getObject(2),rs.getString(3),rs.getString(4)),hash(r.refreshToken()));
+        if(jdbc.queryForObject("select count(*) from refresh_tokens rt join user_roles ur on ur.user_id=rt.user_id join roles r on r.id=ur.role_id where rt.token_hash=? and rt.expires_at>now() and rt.role_access_version<>r.access_version",Integer.class,hash(r.refreshToken()))>0)throw new AccessChangedException();
+        var sessions=jdbc.query("select rt.id,u.id,u.username,rt.client_type,rt.role_access_version from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled",(rs,n)->new SessionRow((UUID)rs.getObject(1),(UUID)rs.getObject(2),rs.getString(3),rs.getString(4),rs.getLong(5)),hash(r.refreshToken()));
         if(sessions.isEmpty())throw new BadCredentialsException("Refresh token is invalid or expired");
         var session=sessions.getFirst();
         tokens.lockAccount(session.username());
         if(jdbc.queryForObject("select count(*) from refresh_tokens rt join users u on u.id=rt.user_id where rt.id=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled and not u.must_change_password",Integer.class,session.id())!=1 || policy.requiresChange(session.userId()))
             throw new BadCredentialsException("Refresh token is invalid or expired");
-        return tokens.issue(session.userId(),session.clientType());
+        return tokens.issue(session.userId(),session.clientType(),session.roleVersion());
     }
     @GetMapping("/sessions") public ApiPage<Map<String,Object>> sessions(@AuthenticationPrincipal Jwt jwt){return Pages.query(jdbc,"select id,created_at,expires_at,revoked_at from refresh_tokens where user_id=? order by created_at desc,id",actors.id(jwt));}
     @DeleteMapping("/sessions/{id}") public void revoke(@PathVariable UUID id,@AuthenticationPrincipal Jwt jwt){jdbc.update("update refresh_tokens set revoked_at=now() where id=? and user_id=? and revoked_at is null",id,actors.id(jwt));}
     @PostMapping("/logout") public void logout(@RequestBody RefreshRequest r){jdbc.update("update refresh_tokens set revoked_at=now() where token_hash=? and revoked_at is null",hash(r.refreshToken()));}
     private String randomToken(){byte[] bytes=new byte[48];new SecureRandom().nextBytes(bytes);return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);}
     private String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
-    public record PasswordChange(@CredentialInput String currentPassword,@NewCredential String newPassword){ @Override public String toString(){ return "PasswordChange[credentials=REDACTED]"; } } public record PasswordChangeResponse(boolean changed,AuthController.TokenResponse authentication){} public record RefreshRequest(@NotBlank String refreshToken){} public record RefreshResponse(String refreshToken,OffsetDateTime expiresAt){} private record SessionRow(UUID id,UUID userId,String username,String clientType){}
+    public record PasswordChange(@CredentialInput String currentPassword,@NewCredential String newPassword){ @Override public String toString(){ return "PasswordChange[credentials=REDACTED]"; } } public record PasswordChangeResponse(boolean changed,AuthController.TokenResponse authentication){} public record RefreshRequest(@NotBlank String refreshToken){} public record RefreshResponse(String refreshToken,OffsetDateTime expiresAt){} private record SessionRow(UUID id,UUID userId,String username,String clientType,long roleVersion){}
 }

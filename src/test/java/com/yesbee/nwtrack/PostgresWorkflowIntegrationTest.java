@@ -664,7 +664,7 @@ class PostgresWorkflowIntegrationTest {
         String admin = login("admin", "PC"), suffix = UUID.randomUUID().toString();
         BackendFixture f = givenDispatchedLot("PROCESS");
         Reply role = call("POST", "/api/v1/access-roles", Map.of("name", "Storage BDD " + suffix,
-                "modules", List.of("storage"), "pcAccess", true, "padAccess", true), admin);
+                "modules", List.of("storage"), "pcAccess", true, "padAccess", false), admin);
         assertThat(role.status()).as(role.body().toString()).isEqualTo(200);
         String code = role.body().path("code").asText(), username = "storage-bdd-" + suffix;
         assertThat(call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
@@ -672,16 +672,16 @@ class PostgresWorkflowIntegrationTest {
         Reply initialLogin = call("POST", "/api/v1/auth/login",
                 Map.of("username", username, "password", "1234", "clientType", "PC"), null);
         assertThat(call("GET", "/api/v1/stations", null, initialLogin.body().path("accessToken").asText()).status()).isEqualTo(403);
-        String pc = login(username, "PC"), pad = login(username, "PAD");
+        String pc = login(username, "PC");
+        assertThat(call("POST", "/api/v1/auth/login", Map.of("username",username,"password","5678","clientType","PAD"),null).status()).isEqualTo(403);
         String stationCode = jdbc.queryForObject("select code from stations where id=?", String.class, f.station());
         jdbc.update("update stations set active=false where id=?", f.station());
         assertThat(call("GET", "/api/v1/storage-units", null, pc).status()).isEqualTo(200);
         assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(403);
         assertThat(call("PUT", "/api/v1/access-roles/" + code, Map.of("modules", List.of()), admin).status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(401);
+        pc=login(username,"PC");
         assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(403);
-        Reply removedPad = call("GET", "/api/v1/stations?search=" + stationCode, null, pad);
-        assertThat(removedPad.status()).isEqualTo(200);
-        assertThat(removedPad.body().path("totalElements").asInt()).isZero();
     }
 
     @Test void givenOwnedDispatchedLotWhenConfiguratorReplacesThroughBothEndpointsThenOwnershipAndResponseShapesArePreserved() throws Exception {
@@ -1632,6 +1632,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/modules/"+moduleKey+"/content",null,token).body().get("status").asText()).isEqualTo("WORK_IN_PROGRESS");
         // Role changes affect existing JWTs immediately; Dashboard and Reports stay independent.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("dashboard")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/dashboard",null,token).status()).isEqualTo(200);
         for(String type:List.of("lots","styles","stations","processes")){
             assertThat(call("POST","/api/v1/dashboard/filter-options/"+type,Map.of(),token).status()).isEqualTo(200);
@@ -1640,6 +1641,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/reports/lot-progress",Map.of(),token).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/reports/style-progress",null,token).status()).isEqualTo(403);
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("reports")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         for(String type:List.of("lots","styles","stations","processes")){
             assertThat(call("POST","/api/v1/dashboard/filter-options/"+type,Map.of(),token).status()).isEqualTo(403);
             assertThat(call("POST","/api/v1/reports/filter-options/"+type,Map.of(),token).status()).isEqualTo(200);
@@ -1649,6 +1651,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("DELETE","/api/v1/access-roles/"+code,null,admin).status()).isEqualTo(409);
         // Storage form lookups work without access to Process or Tag Management.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("storage")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/storage-units",null,token).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/nfc-tags",null,token).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/ui/lookups",null,token).body().has("tags")).isTrue();
@@ -1657,10 +1660,12 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/storage-units",Map.of("code","ALLOW-"+suffix,"name","Shared unit","nfcUid",uid),token).status()).isEqualTo(200);
         // USERS lookup supplies dynamic role choices without the ROLES administration module.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("users")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/access-roles/options",null,token).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/access-roles",null,token).status()).isEqualTo(403);
         // A module with no grants still permits login/me, but no application data.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of()),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/auth/me",null,token).body().get("modules").size()).isZero();
         assertThat(call("GET","/api/v1/ui/lookups",null,token).status()).isEqualTo(403);
         // Style Configurator creates atomically and sees only its own records, including drafts.
@@ -1788,11 +1793,18 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/auth/login",Map.of("username","sup-"+suffix,"password","1234","clientType","PC"),null).status()).isEqualTo(200);
         String sup=login("sup-"+suffix,"PAD");assertThat(call("GET","/api/v1/stations/"+station,null,sup).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/stations/%"+Integer.toHexString(station.charAt(0))+station.substring(1),null,sup).status()).isEqualTo(403);
-        // Role permission edits are effective for an already-issued token.
+        // Role permission edits invalidate existing sessions; new login loads the current grants.
         var permissions=Set.of("OPERATE","QC","REPORTS","TRANSPORT","READ");
-        assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",List.of("READ")),admin).status()).isEqualTo(200);
-        assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(403);
-        assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",permissions),admin).status()).isEqualTo(200);
+        try {
+            assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",List.of("READ")),admin).status()).isEqualTo(200);
+            assertThat(call("GET","/api/v1/dashboard",null,pm).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");
+            pm=login(username,"PAD");
+            assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(403);
+        } finally {
+            assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",permissions),admin).status()).isEqualTo(200);
+        }
+        assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(401);
+        pm=login(username,"PAD");
         assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/sync/bootstrap",null,pm).body().get("processAssignments").size()).isEqualTo(2);
         assertThat(call("GET","/api/v1/sync/changes?since=2020-01-01T00:00:00Z",null,pm).status()).isEqualTo(200);
@@ -2020,7 +2032,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("24");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("25");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");

@@ -16,6 +16,33 @@
              },
     "item":  [
 {
+    "name": "UAT-002 role management",
+    "item": [
+        {
+            "name": "Read role history",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/access-roles/{{roleCode}}/history"
+                },
+                "description": "Paginated read-only before/after history, including deleted roles. NW role history requires NW. Legacy entries have no field detail."
+            }
+        },
+        {
+            "name": "List active and deleted roles",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/access-roles?includeInactive=true"
+                },
+                "description": "Includes deleted roles for history lookup. Assignment options remain active-only. Factory administrators cannot see NW."
+            }
+        }
+    ]
+},
+{
     "name": "UAT-001 user management",
     "item": [
         {
