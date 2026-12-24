@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "166 normal requests in 25 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "169 normal requests in 26 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,6 +15,129 @@
                             ]
              },
     "item":  [
+{
+    "name": "UAT-002 role management",
+    "item": [
+        {
+            "name": "Read role history",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/access-roles/{{roleCode}}/history"
+                },
+                "description": "Paginated read-only before/after history, including deleted roles. NW role history requires NW. Legacy entries have no field detail."
+            }
+        },
+        {
+            "name": "List active and deleted roles",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/access-roles?includeInactive=true"
+                },
+                "description": "Includes deleted roles for history lookup. Assignment options remain active-only. Factory administrators cannot see NW."
+            }
+        }
+    ]
+},
+{
+    "name": "UAT-001 user management",
+    "item": [
+        {
+            "name": "Read account history",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/users/{{userId}}/history",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "users",
+                        "{{userId}}",
+                        "history"
+                    ]
+                },
+                "description": "Paged account history; credentials are never included. NW accounts require an NW session."
+            }
+        },
+        {
+            "name": "Activate or deactivate account",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/users/{{userId}}/status",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "users",
+                        "{{userId}}",
+                        "status"
+                    ]
+                },
+                "description": "Choose ACTIVE or INACTIVE. Self-deactivation and removal of the last active NW account are refused.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"status\": \"ACTIVE\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "Assign stations and processes",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/users/{{userId}}/assignments",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "users",
+                        "{{userId}}",
+                        "assignments"
+                    ]
+                },
+                "description": "All processes automatically includes processes created later. Use allProcesses=false and an explicit processIds array for selected processes. Process Managers require a Station 0 grant for loading. Style Configurator access is automatic and does not use station assignments.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"stationAssignments\": [\n    {\n      \"stationId\": \"{{stationId}}\",\n      \"allProcesses\": true,\n      \"processIds\": []\n    }\n  ]\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            }
+        }
+    ]
+},
                  {
                      "name":"Credential policy discovery",
                      "item":[

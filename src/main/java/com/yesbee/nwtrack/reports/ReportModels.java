@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.HashSet;
 
 final class ReportModels {
     private ReportModels(){}
@@ -82,7 +83,7 @@ final class ReportModels {
         private static List<UUID> ids(String name,List<UUID> values){
             if(values==null||values.isEmpty())return List.of();
             if(values.stream().anyMatch(Objects::isNull))throw new IllegalArgumentException(name+" cannot contain null");
-            if(new java.util.HashSet<>(values).size()!=values.size())throw new IllegalArgumentException(name+" cannot contain duplicates");
+            if(new HashSet<>(values).size()!=values.size())throw new IllegalArgumentException(name+" cannot contain duplicates");
             if(values.size()>100)throw new IllegalArgumentException(name+" cannot contain more than 100 values");
             return List.copyOf(values);
         }

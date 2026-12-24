@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 import java.util.UUID;
 import com.yesbee.nwtrack.workflow.LotProgressSql;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 @Service
 public class NotificationService {
@@ -25,7 +26,7 @@ public class NotificationService {
                 and (exists(select 1 from user_roles ur join roles r on r.id=ur.role_id
                      where ur.user_id=n.recipient_user_id and r.active
                       and r.code in ('NW','ADMIN_IT','PRODUCTION_MANAGER','TOP_MANAGER'))
-                 or exists(select 1 from user_process_assignments a join stations s on s.id=p.station_id
+                 or exists(select 1 from effective_user_process_assignments a join stations s on s.id=p.station_id
                      where a.user_id=n.recipient_user_id and a.process_id=p.id and p.active and s.active))
                 """ : "";
         return "(" + LIVE_PAYLOAD + ") || jsonb_build_object('processExecutions',coalesce((" + """
@@ -40,27 +41,27 @@ public class NotificationService {
         try {
             String body=json.writeValueAsString(payload);
             String current=jdbc.queryForObject("select ("+livePayload(false)+")::text from (select ?::jsonb payload) n "+LIVE_JOIN+LIVE_COLUMNS,String.class,body);
-            return json.readValue(current,new com.fasterxml.jackson.core.type.TypeReference<>(){});
+            return json.readValue(current,new TypeReference<>(){});
         } catch(JsonProcessingException e){throw new IllegalStateException(e);}
     }
     public void lotUpdated(UUID lotId){
         jdbc.query("select u.username,("+livePayload(true)+")::text from notifications n join users u on u.id=n.recipient_user_id "+LIVE_JOIN+LIVE_COLUMNS+" where n.event_type='INCOMING_LOT' and n.payload->>'lotId'=?",rs->{
-            try { Map<String,Object> payload=json.readValue(rs.getString(2),new com.fasterxml.jackson.core.type.TypeReference<>(){}); payload.put("eventType","LOT_UPDATED"); messaging.convertAndSendToUser(rs.getString(1),"/queue/events",payload); }
+            try { Map<String,Object> payload=json.readValue(rs.getString(2),new TypeReference<>(){}); payload.put("eventType","LOT_UPDATED"); messaging.convertAndSendToUser(rs.getString(1),"/queue/events",payload); }
             catch(JsonProcessingException e){throw new IllegalStateException(e);}
         },lotId.toString());
         jdbc.query("select distinct n.payload->>'destinationStationId' station, ("+livePayload(false)+")::text body from outbox_events n "+LIVE_JOIN+LIVE_COLUMNS+" where n.event_type='INCOMING_LOT' and n.payload->>'lotId'=? and n.payload->>'destinationStationId' is not null",rs->{
-            try { Map<String,Object> payload=json.readValue(rs.getString(2),new com.fasterxml.jackson.core.type.TypeReference<>(){}); payload.put("eventType","LOT_UPDATED"); messaging.convertAndSend("/topic/stations/"+rs.getString(1),(Object)payload); }
+            try { Map<String,Object> payload=json.readValue(rs.getString(2),new TypeReference<>(){}); payload.put("eventType","LOT_UPDATED"); messaging.convertAndSend("/topic/stations/"+rs.getString(1),(Object)payload); }
             catch(JsonProcessingException e){throw new IllegalStateException(e);}
         },lotId.toString());
     }
     public void incoming(UUID stationId,Map<String,Object> payload){stationEvent(stationId,"INCOMING_LOT",payload);}
     public void stationEvent(UUID stationId,String eventType,Map<String,Object> payload){
-        jdbc.query("select distinct upa.user_id,u.username from user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id join users u on u.id=upa.user_id where p.station_id=? and upa.active_on_shift and p.active and s.active and u.enabled",rs->{
+        jdbc.query("select distinct upa.user_id,u.username from effective_user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id join users u on u.id=upa.user_id where p.station_id=? and upa.active_on_shift and p.active and s.active and u.enabled",rs->{
             UUID userId=(UUID)rs.getObject(1);String username=rs.getString(2);
             try {
                 String body=jdbc.queryForObject("select ("+livePayload(true)+")::text from (select ?::jsonb payload,?::uuid recipient_user_id) n "+LIVE_JOIN+LIVE_COLUMNS,String.class,json.writeValueAsString(payload),userId);
                 jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,?,?::jsonb)",UUID.randomUUID(),userId,eventType,body);
-                Map<String,Object> scoped=json.readValue(body,new com.fasterxml.jackson.core.type.TypeReference<>(){});
+                Map<String,Object> scoped=json.readValue(body,new TypeReference<>(){});
                 messaging.convertAndSendToUser(username,"/queue/events",(Object)scoped);
             } catch(JsonProcessingException e){throw new IllegalStateException(e);}
         },stationId);

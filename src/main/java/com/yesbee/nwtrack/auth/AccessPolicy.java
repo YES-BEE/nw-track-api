@@ -93,14 +93,20 @@ public class AccessPolicy {
     public void station(UUID station) { station(actor(),station,false); }
     public void station(UUID actor,UUID station,boolean operating) {
         if(global(actor)) return;
+        if(operating && "STYLE_CONFIGURATOR".equals(role(actor))) {
+            if(jdbc.queryForObject("select count(*) from stations where id=? and is_station_zero and active",Integer.class,station)==1)return;
+            throw new AccessDeniedException("Style Configurator loading is limited to active Station 0");
+        }
         if(!operating&&actor.equals(this.actor())&&pcStyleConfigurator()&&(hasModule("process")||hasModule("storage")))return;
-        Integer count=jdbc.queryForObject("select count(*) from user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where upa.user_id=? and p.station_id=? and p.active and s.active"+(operating?" and upa.active_on_shift":""),Integer.class,actor,station);
+        Integer count=jdbc.queryForObject("select count(*) from effective_user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where upa.user_id=? and p.station_id=? and p.active and s.active"+(operating?" and upa.active_on_shift":""),Integer.class,actor,station);
+
+        if(count==null||count==0)count=jdbc.queryForObject("select count(*) from user_station_grants g join stations s on s.id=g.station_id where g.user_id=? and g.station_id=? and s.active and (g.all_processes or s.is_station_zero)",Integer.class,actor,station);
         if(count==null||count==0) throw new AccessDeniedException("Station is outside the user's assignments");
     }
     public void process(UUID actor,UUID process) {
         readProcess(actor,process);
         if(global(actor)) return;
-        Integer count=jdbc.queryForObject("select count(*) from user_process_assignments where user_id=? and process_id=? and active_on_shift",Integer.class,actor,process);
+        Integer count=jdbc.queryForObject("select count(*) from effective_user_process_assignments where user_id=? and process_id=? and active_on_shift",Integer.class,actor,process);
         if(count==null||count==0) throw new AccessDeniedException("User is not on shift for this process");
     }
     public void readProcess(UUID process){readProcess(actor(),process);}
@@ -109,7 +115,7 @@ public class AccessPolicy {
         if(actor.equals(this.actor())&&pcStyleConfigurator()&&hasModule("process"))return;
         UUID station=jdbc.queryForObject("select station_id from processes where id=?",UUID.class,process);
         station(actor,station,false);
-        Integer count=jdbc.queryForObject("select count(*) from user_process_assignments where user_id=? and process_id=?",Integer.class,actor,process);
+        Integer count=jdbc.queryForObject("select count(*) from effective_user_process_assignments where user_id=? and process_id=?",Integer.class,actor,process);
         if(count==null||count==0) throw new AccessDeniedException("Process is outside the user's assignments");
     }
     public void execution(UUID actor,UUID execution) {
@@ -118,16 +124,16 @@ public class AccessPolicy {
     }
     public String stationPredicate(String column) {
         if(padTagManager()||(pcStyleConfigurator()&&(hasModule("process")||hasModule("storage"))))return "true";
-        return global()?"true":column+" in (select p.station_id from user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where p.active and s.active and upa.user_id='"+actor()+"'::uuid)";
+        return global()?"true":"("+column+" in (select g.station_id from user_station_grants g join stations s on s.id=g.station_id where s.active and g.user_id='"+actor()+"'::uuid and (g.all_processes or s.is_station_zero)) or "+column+" in (select p.station_id from effective_user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where p.active and s.active and upa.user_id='"+actor()+"'::uuid))";
     }
     public String processPredicate(String column) {
         if(padTagManager()||(pcStyleConfigurator()&&hasModule("process")))return "true";
-        return global()?"true":column+" in (select upa.process_id from user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where p.active and s.active and upa.user_id='"+actor()+"'::uuid)";
+        return global()?"true":column+" in (select upa.process_id from effective_user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id where p.active and s.active and upa.user_id='"+actor()+"'::uuid)";
     }
     public String lotPredicate(String column) {
         if(ownStylesOnly())return "exists(select 1 from lots owner_l join styles owner_s on owner_s.id=owner_l.style_id where owner_l.id="+column+" and owner_s.created_by='"+actor()+"'::uuid)";
         if("PC".equals(clientType())&&hasModule("lots"))return "true";
-        return global()?"true":"exists(select 1 from station_visits scope_sv where scope_sv.lot_id="+column+" and "+stationPredicate("scope_sv.station_id")+")";
+        return global()?"true":"(exists(select 1 from lots ready_l join user_station_grants zero_g on zero_g.user_id='"+actor()+"'::uuid join stations zero_s on zero_s.id=zero_g.station_id where ready_l.id="+column+" and ready_l.status='READY' and zero_s.active and zero_s.is_station_zero) or exists(select 1 from station_visits scope_sv join process_executions scope_pe on scope_pe.station_visit_id=scope_sv.id where scope_sv.lot_id="+column+" and "+processPredicate("scope_pe.process_id")+"))";
     }
     public String analyticsLotPredicate(String column){return analyticsGlobal()?"true":lotPredicate(column);}
     public String analyticsStationPredicate(String column){return analyticsGlobal()?"true":stationPredicate(column);}

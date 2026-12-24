@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.yesbee.nwtrack.auth.AccessPolicy;
 
 @Service
 public class LotTrolleyService {
@@ -17,11 +18,13 @@ public class LotTrolleyService {
     private final JdbcTemplate jdbc;
     private final OperationsService operations;
     private final TrolleyAssignmentService assignments;
+    private final AccessPolicy access;
 
-    public LotTrolleyService(JdbcTemplate jdbc, OperationsService operations, TrolleyAssignmentService assignments) {
+    public LotTrolleyService(JdbcTemplate jdbc, OperationsService operations, TrolleyAssignmentService assignments, AccessPolicy access) {
         this.jdbc = jdbc;
         this.operations = operations;
         this.assignments = assignments;
+        this.access = access;
     }
 
     private Map<String, Object> lockLot(UUID lotId) {
@@ -43,6 +46,10 @@ public class LotTrolleyService {
     @Transactional
     public void assign(UUID lotId, UUID trolleyId, UUID actorId, boolean styleConfigurator) {
         Map<String, Object> before = lockLot(lotId);
+        if (!access.global(actorId) && ("READY".equals(before.get("status")) || styleConfigurator)) {
+            UUID zero = jdbc.queryForObject("select id from stations where is_station_zero and active", UUID.class);
+            access.station(actorId, zero, true);
+        }
         if (styleConfigurator && "DISPATCHED".equals(before.get("status"))) {
             replaceBeforeAcceptance(lotId, trolleyId, actorId);
             return;
@@ -117,6 +124,10 @@ public class LotTrolleyService {
     @Transactional
     public void unassign(UUID lotId, UUID actorId) {
         Map<String, Object> before = lockLot(lotId);
+        if (!access.global(actorId) && "READY".equals(before.get("status"))) {
+            UUID zero = jdbc.queryForObject("select id from stations where is_station_zero and active", UUID.class);
+            access.station(actorId, zero, true);
+        }
         requireEditable(before);
         var active = jdbc.queryForList("""
                 select trolley_id,previous_location_type,previous_location_id from lot_trolley_assignments
