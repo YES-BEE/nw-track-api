@@ -2041,7 +2041,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("25");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("26");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");

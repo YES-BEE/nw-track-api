@@ -134,4 +134,68 @@ class Uat002RoleManagementIntegrationTest {
         assertThat(old.queryForObject("select detail->'after'->>'pad_access' from audit_log where object_id=?",String.class,role)).isEqualTo("false");
     }
 
+    String padRole(String admin,String workflow,List<String> modules)throws Exception {
+        var reply=call("POST","/access-roles",Map.of("name","PAD "+UUID.randomUUID(),"modules",modules,"pcAccess",!workflow.equals("PROCESS_EXECUTION"),"padAccess",true,"padWorkflow",workflow),admin);
+        assertThat(reply.status()).as(reply.body().toString()).isEqualTo(200);
+        assertThat(reply.body().path("pad_workflow").asText()).isEqualTo(workflow);
+        return reply.body().path("code").asText();
+    }
+    List<String> preparationModules(){return List.of("newstyle","lots","process","tags","storage","trolleys");}
+    @Test void customPadWorkflowsValidateModulesAndPreventExtraPrivileges()throws Exception {
+        String admin=token(account("NW"),"PC");
+        for(var invalid:List.of(
+            Map.of("name","bad "+UUID.randomUUID(),"modules",List.of("reports"),"pcAccess",false,"padAccess",true,"padWorkflow","PROCESS_EXECUTION"),
+            Map.of("name","bad "+UUID.randomUUID(),"modules",List.of(),"pcAccess",true,"padAccess",true,"padWorkflow","PROCESS_EXECUTION"),
+            Map.of("name","bad "+UUID.randomUUID(),"modules",List.of("lots"),"padAccess",true,"padWorkflow","PREPARATION_DISPATCH"),
+            Map.of("name","bad "+UUID.randomUUID(),"modules",List.of(),"padAccess",true,"padWorkflow","UNKNOWN"),
+            Map.of("name","bad "+UUID.randomUUID(),"modules",List.of(),"padAccess",true,"padWorkflow","PROCESS_EXECUTION","permissions",List.of("ROLES"))))
+            assertThat(call("POST","/access-roles",invalid,admin).status()).isEqualTo(400);
+        String code=padRole(admin,"PROCESS_EXECUTION",List.of());UUID user=account(code);
+        String pad=token(user,"PAD"),rt=refresh(pad);
+        var profile=call("GET","/auth/me",null,pad);assertThat(profile.status()).isEqualTo(200);
+        assertThat(profile.body().path("padWorkflow").asText()).isEqualTo("PROCESS_EXECUTION");
+        assertThat(profile.body().path("permissions").toString()).contains("OPERATE","QC").doesNotContain("ROLES","CONFIGURE");
+        assertThat(call("POST","/auth/login",Map.of("username","uat-"+user,"password","UAT account secret","clientType","PC"),null).status()).isEqualTo(403);
+        var login=call("POST","/auth/login",Map.of("username","uat-"+user,"password","UAT account secret","clientType","PAD"),null);
+        assertThat(login.status()).isEqualTo(200);assertThat(login.body().path("padWorkflow").asText()).isEqualTo("PROCESS_EXECUTION");
+        assertThat(call("GET","/users",null,pad).status()).isEqualTo(403);
+        assertThat(call("POST","/nfc-tags",Map.of("uid","DENIED","name","No"),pad).status()).isEqualTo(403);
+        UUID station=station(),process=process(station),other=process(station());
+        assertThat(call("PUT","/users/"+user+"/assignments",Map.of("processAssignments",List.of(Map.of("processId",process,"activeOnShift",true))),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/processes/"+process,null,pad).status()).isEqualTo(200);
+        assertThat(call("GET","/processes/"+other,null,pad).status()).isEqualTo(403);
+        // A failed workflow switch preserves assignments and the existing session.
+        assertThat(call("PUT","/access-roles/"+code,Map.of("modules",preparationModules(),"pcAccess",true,"padAccess",true,"padWorkflow","PREPARATION_DISPATCH"),admin).status()).isEqualTo(400);
+        assertThat(call("GET","/auth/me",null,pad).body().path("processAssignments").size()).isEqualTo(1);
+        assertThat(call("PUT","/users/"+user+"/assignments",Map.of("processAssignments",List.of()),admin).status()).isEqualTo(200);
+        assertThat(call("PUT","/access-roles/"+code,Map.of("modules",preparationModules(),"pcAccess",true,"padAccess",true,"padWorkflow","PREPARATION_DISPATCH"),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/auth/me",null,pad).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");
+        assertThat(call("POST","/auth/refresh",Map.of("refreshToken",rt),null).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");
+        var history=call("GET","/access-roles/"+code+"/history",null,admin).body().path("items").get(0);
+        assertThat(history.path("before").path("pad_workflow").asText()).isEqualTo("PROCESS_EXECUTION");
+        assertThat(history.path("after").path("pad_workflow").asText()).isEqualTo("PREPARATION_DISPATCH");
+    }
+    @Test void customPreparationRolesCreateOwnStylesAndDispatchWithoutAssignments()throws Exception {
+        String admin=token(account("NW"),"PC"),code=padRole(admin,"PREPARATION_DISPATCH",preparationModules());
+        UUID user=account(code),outsider=account(code);String pc=token(user,"PC"),pad=token(user,"PAD"),other=token(outsider,"PAD");
+        UUID station=station(),process=process(station);
+        jdbc.update("insert into stations(code,name,is_station_zero) values ('CUSTOM-ZERO','Preparation',true) on conflict do nothing");
+        UUID zero=jdbc.queryForObject("select id from stations where is_station_zero",UUID.class);
+        access.station(user,zero,true);
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->access.station(user,station,true)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThat(call("PUT","/users/"+user+"/assignments",Map.of("processAssignments",List.of(Map.of("processId",process,"activeOnShift",true))),admin).status()).isEqualTo(400);
+        var style=call("POST","/styles",Map.of("styleNumber","CUSTOM-"+UUID.randomUUID(),"processIds",List.of(process),"lotCount",1,"quantity",10),pc);
+        assertThat(style.status()).as(style.body().toString()).isEqualTo(200);String styleId=style.body().path("id").asText();
+        assertThat(call("POST","/styles/"+styleId+"/release",null,pc).status()).isEqualTo(200);
+        var lots=call("GET","/styles/"+styleId+"/lots",null,pad);assertThat(lots.status()).isEqualTo(200);String lot=lots.body().path("items").get(0).path("id").asText();
+        assertThat(call("GET","/lots/"+lot,null,other).status()).isEqualTo(403);
+        UUID trolley=jdbc.queryForObject("insert into trolleys(code) values (?) returning id",UUID.class,"CUSTOM-"+UUID.randomUUID());
+        var linked=call("PUT","/lots/"+lot+"/trolley",Map.of("trolleyId",trolley),pad);assertThat(linked.status()).as(linked.body().toString()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select status from lots where id=?::uuid",String.class,lot)).isEqualTo("DISPATCHED");
+        assertThat(call("POST","/nfc-tags",Map.of("uid","CUSTOM-"+UUID.randomUUID(),"name","Custom workflow tag"),pad).status()).isEqualTo(200);
+        String execution=jdbc.queryForObject("select pe.id::text from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=?::uuid",String.class,lot);
+        assertThat(call("POST","/process-executions/"+execution+"/start",Map.of("processNfcUid","anything"),pad).status()).isEqualTo(403);
+        assertThat(call("GET","/access-roles/options?size=100",null,admin).body().path("items").toString()).contains("pad_workflow","PREPARATION_DISPATCH");
+    }
+
 }

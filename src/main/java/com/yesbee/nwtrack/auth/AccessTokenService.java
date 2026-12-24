@@ -47,7 +47,7 @@ public class AccessTokenService {
                 .claim("roles",roles).claim("clientType",clientType).claim("roleVersion",roleVersion).build();
         String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(),claims)).getTokenValue();
         return new AuthController.TokenResponse(token,"Bearer",properties.security().accessTokenTtl().toSeconds(),
-                username,roles,assignments.list(userId),access.modulesForUsername(username));
+                username,roles,assignments.list(userId),access.modulesForUsername(username),access.padWorkflow(userId));
     }
 
     public UUID lockCurrent(Jwt token) {

@@ -24,9 +24,10 @@ public class ProcessAssignmentService {
     @Transactional public void replace(UUID user,List<Command> legacy,List<StationCommand> stations){
         jdbc.queryForObject("select id from users where id=? for update",UUID.class,user);
         String role=jdbc.queryForObject("select r.code from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?",String.class,user);
-        if("STYLE_CONFIGURATOR".equals(role)) {
+        String workflow=jdbc.queryForObject("select r.pad_workflow from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?",String.class,user);
+        if("STYLE_CONFIGURATOR".equals(role)||"PREPARATION_DISPATCH".equals(workflow)) {
             if((legacy!=null&&!legacy.isEmpty())||(stations!=null&&!stations.isEmpty()))
-                throw new IllegalArgumentException("Style Configurator Station 0 access is automatic; station assignments are not supported");
+                throw new IllegalArgumentException("Preparation and Dispatch Station 0 access is automatic; station assignments are not supported");
             jdbc.update("delete from user_process_assignments where user_id=?",user);
             jdbc.update("delete from user_station_grants where user_id=?",user);
             return;
@@ -50,6 +51,7 @@ public class ProcessAssignmentService {
             if(!Boolean.TRUE.equals(station.get("active")) && jdbc.queryForObject("select count(*) from user_station_grants where user_id=? and station_id=?",Integer.class,user,item.stationId())==0)
                 throw new IllegalArgumentException("Cannot assign an inactive station");
             boolean zero=Boolean.TRUE.equals(station.get("is_station_zero"));
+            if(zero&&role.startsWith("CUSTOM_")&&"PROCESS_EXECUTION".equals(workflow))throw new IllegalArgumentException("Process Execution uses assigned processes, not Station 0");
             if(!Set.of("PROCESS_MANAGER","SUPERVISOR").contains(role) && !role.startsWith("CUSTOM_"))
                 throw new IllegalArgumentException("This role cannot be assigned to this station");
             List<UUID> processes=item.processIds()==null?List.of():item.processIds();

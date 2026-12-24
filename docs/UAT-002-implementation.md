@@ -1,5 +1,7 @@
 # UAT-002 implementation
 
+Custom PAD workflow support now extends the initial Portal-only scope. See [Custom role PAD workflows](CUSTOM_ROLE_PAD_WORKFLOWS.md) for the current behavior.
+
 Scope: UAT-002.01 through UAT-002.05 in NW_Track_UAT_Requirements_v2.pdf.
 
 ## Backend (nw-track-api)

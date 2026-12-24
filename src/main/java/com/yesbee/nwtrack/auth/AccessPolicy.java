@@ -19,7 +19,9 @@ public class AccessPolicy {
     public String role(UUID user) { return jdbc.queryForObject("select r.code from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?",String.class,user); }
     public boolean global(UUID user) { return Set.of("NW","ADMIN_IT","PRODUCTION_MANAGER","TOP_MANAGER").contains(role(user)); }
     public boolean global() { return global(actor()); }
-    public boolean styleConfigurator(){return role().equals("STYLE_CONFIGURATOR");}
+    public String padWorkflow(UUID user){return jdbc.queryForObject("select r.pad_workflow from roles r join user_roles ur on ur.role_id=r.id where ur.user_id=?",String.class,user);}
+    public boolean preparation(UUID user){return "STYLE_CONFIGURATOR".equals(role(user))||PadWorkflows.PREPARATION.equals(padWorkflow(user));}
+    public boolean styleConfigurator(){return preparation(actor());}
     public boolean pcStyleConfigurator(){return "PC".equals(clientType())&&styleConfigurator();}
     public boolean analyticsGlobal(){return global()||role().equals("SUPERVISOR");}
     public void channel(String username,String channel) {
@@ -72,9 +74,9 @@ public class AccessPolicy {
         if(token().getClaimAsStringList("roles")==null||!token().getClaimAsStringList("roles").contains(role()))throw new AccessDeniedException("Role changed; log in again");
     }
     public boolean hasModule(String key){return modulesForUsername(token().getSubject()).stream().anyMatch(m->key.equals(m.get("key")));}
-    public boolean padTagManager(){return "PAD".equals(clientType())&&"STYLE_CONFIGURATOR".equals(role())&&hasModule("tags");}
+    public boolean padTagManager(){return "PAD".equals(clientType())&&styleConfigurator()&&hasModule("tags");}
     public boolean ownStylesOnly(){
-        if(role().equals("STYLE_CONFIGURATOR"))return true;
+        if(styleConfigurator())return true;
         return jdbc.queryForObject("select count(*) from role_modules rm join user_roles ur on ur.role_id=rm.role_id where ur.user_id=? and rm.module_key='newstyle'",Integer.class,actor())>0
             && jdbc.queryForObject("select count(*) from role_modules rm join user_roles ur on ur.role_id=rm.role_id where ur.user_id=? and rm.module_key='styles'",Integer.class,actor())==0;
     }
@@ -93,7 +95,8 @@ public class AccessPolicy {
     public void station(UUID station) { station(actor(),station,false); }
     public void station(UUID actor,UUID station,boolean operating) {
         if(global(actor)) return;
-        if(operating && "STYLE_CONFIGURATOR".equals(role(actor))) {
+        if(operating&&role(actor).startsWith("CUSTOM_")&&PadWorkflows.PROCESS.equals(padWorkflow(actor))&&jdbc.queryForObject("select count(*) from stations where id=? and is_station_zero",Integer.class,station)>0)throw new AccessDeniedException("Process Execution cannot load work at Station 0");
+        if(operating && preparation(actor)) {
             if(jdbc.queryForObject("select count(*) from stations where id=? and is_station_zero and active",Integer.class,station)==1)return;
             throw new AccessDeniedException("Style Configurator loading is limited to active Station 0");
         }

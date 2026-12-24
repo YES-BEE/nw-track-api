@@ -16,30 +16,30 @@ import org.springframework.security.access.AccessDeniedException;
 public class RoleController {
     private final JdbcTemplate jdbc;private final AccessPolicy access;private final ObjectMapper json;
     public RoleController(JdbcTemplate jdbc,AccessPolicy access,ObjectMapper json){this.jdbc=jdbc;this.access=access;this.json=json;}
-    private static final String ROLE_SELECT="select id,code,name,description,built_in,active,pc_access,pad_access from roles";
+    private static final String ROLE_SELECT="select id,code,name,description,built_in,active,pc_access,pad_access,pad_workflow from roles";
     @GetMapping public ApiPage<Map<String,Object>> list(@RequestParam(defaultValue="false") boolean includeInactive){
         return Pages.query(jdbc,ROLE_SELECT+" where "+(includeInactive?"true":"active")+(access.role().equals("NW")?"":" and code<>'NW'")+" order by built_in desc,name,id").map(this::view);
     }
     private Map<String,Object> view(Map<String,Object> row){
         UUID id=(UUID)row.remove("id");row.put("permissions",jdbc.queryForList("select permission from role_permissions where role_id=? order by permission",String.class,id));row.put("modules",jdbc.queryForList("select rm.module_key from role_modules rm join app_modules m on m.key=rm.module_key where rm.role_id=? and m.active order by rm.module_key",String.class,id));return row;
     }
-    @GetMapping("/options") public ApiPage<Map<String,Object>> options(){return Pages.query(jdbc,"select code,name from roles where active"+(access.role().equals("NW")?"":" and code<>'NW'")+" order by name");}
+    @GetMapping("/options") public ApiPage<Map<String,Object>> options(){return Pages.query(jdbc,"select code,name,pad_access,pad_workflow from roles where active"+(access.role().equals("NW")?"":" and code<>'NW'")+" order by name");}
     @GetMapping("/permissions") public Set<String> permissions(){return AccessPolicy.PERMISSIONS;}
     @PostMapping @Transactional public Map<String,Object> create(@Valid @RequestBody CreateRole r){
         String name=r.name().trim();if(name.isBlank())throw new IllegalArgumentException("Role name is required");
         UUID id=UUID.randomUUID();String code="CUSTOM_"+id.toString().replace("-","");
         jdbc.update("insert into roles(id,code,name,description,built_in,pc_access,pad_access) values (?,?,?,?,false,?,?)",id,code,name,name,r.pcAccess()==null||r.pcAccess(),Boolean.TRUE.equals(r.padAccess()));
-        save(id,code,r.modules(),r.permissions(),r.pcAccess()==null||r.pcAccess(),Boolean.TRUE.equals(r.padAccess()));audit("CREATE_ROLE",id,null);
+        save(id,code,r.modules(),r.permissions(),r.pcAccess()==null?!PadWorkflows.PROCESS.equals(r.padWorkflow()):r.pcAccess(),Boolean.TRUE.equals(r.padAccess()),r.padWorkflow());audit("CREATE_ROLE",id,null);
         return view(jdbc.queryForMap(ROLE_SELECT+" where id=?",id));
     }
     @PutMapping("/{code}") @Transactional public ApiPage<Map<String,Object>> update(@PathVariable String code,@Valid @RequestBody RoleCommand r){
         if(code.equals("NW")&&!access.role().equals("NW"))throw new AccessDeniedException("Only NW users can manage the NW role");
-        var role=jdbc.queryForMap("select id,pc_access,pad_access from roles where code=? and active for update",code);UUID id=(UUID)role.get("id");
+        var role=jdbc.queryForMap("select id,pc_access,pad_access,pad_workflow from roles where code=? and active for update",code);UUID id=(UUID)role.get("id");
         var before=snapshot(id);
         if(r.modules()==null&&r.permissions()==null)throw new IllegalArgumentException("modules or permissions is required");
-        save(id,code,r.modules(),r.permissions(),r.pcAccess()==null?(Boolean)role.get("pc_access"):r.pcAccess(),r.padAccess()==null?(Boolean)role.get("pad_access"):r.padAccess());
+        save(id,code,r.modules(),r.permissions(),r.pcAccess()==null?(Boolean)role.get("pc_access"):r.pcAccess(),r.padAccess()==null?(Boolean)role.get("pad_access"):r.padAccess(),r.padWorkflow()==null?(String)role.get("pad_workflow"):r.padWorkflow());
         var after=snapshot(id);
-        if(!before.get("modules").equals(after.get("modules"))||!before.get("permissions").equals(after.get("permissions"))||!before.get("pc_access").equals(after.get("pc_access"))||!before.get("pad_access").equals(after.get("pad_access"))){
+        if(!Objects.equals(before.get("pad_workflow"),after.get("pad_workflow"))||!before.get("modules").equals(after.get("modules"))||!before.get("permissions").equals(after.get("permissions"))||!before.get("pc_access").equals(after.get("pc_access"))||!before.get("pad_access").equals(after.get("pad_access"))){
             jdbc.update("update roles set access_version=access_version+1 where id=?",id);
             jdbc.update("update refresh_tokens set revoked_at=now() where revoked_at is null and user_id in(select user_id from user_roles where role_id=?)",id);
         }
@@ -54,10 +54,29 @@ public class RoleController {
         var before=snapshot(id);
         jdbc.update("update roles set active=false where id=?",id);audit("DELETE_ROLE",id,before);return Map.of("code",code,"active",false);
     }
-    private void save(UUID id,String code,Set<String> requestedModules,Set<String> permissions,boolean pc,boolean pad){
-        if(code.startsWith("CUSTOM_")&&pad)throw new IllegalArgumentException("Custom roles support Portal access only; PAD workflows require joint agreement");
+    private void save(UUID id,String code,Set<String> requestedModules,Set<String> permissions,boolean pc,boolean pad,String workflow){
         if(permissions!=null&&!AccessPolicy.PERMISSIONS.containsAll(permissions))throw new IllegalArgumentException("Unknown permission");
         Set<String> modules=requestedModules==null?fromPermissions(permissions):new HashSet<>(requestedModules);
+        String previous=jdbc.queryForObject("select pad_workflow from roles where id=?",String.class,id);
+        if(code.startsWith("CUSTOM_")) {
+            if(pad) {
+                if(!Set.of(PadWorkflows.PROCESS,PadWorkflows.PREPARATION).contains(workflow==null?"":workflow))throw new IllegalArgumentException("Select a supported PAD workflow");
+                if(PadWorkflows.PROCESS.equals(workflow)&&(!modules.isEmpty()||pc))throw new IllegalArgumentException("Process Execution requires no Portal modules and PC access disabled");
+                if(PadWorkflows.PREPARATION.equals(workflow)&&(!modules.equals(PadWorkflows.PREPARATION_MODULES)||!pc))throw new IllegalArgumentException("Preparation and Dispatch requires exactly New Style, Lots, Process, Tags, Storage and Trolleys modules with PC access enabled");
+                var required=PadWorkflows.permissions(workflow);
+                if(permissions!=null&&!permissions.equals(required))throw new IllegalArgumentException("Permissions must match the selected PAD workflow");
+                permissions=required;
+            } else {
+                workflow=null;
+                if(previous!=null)permissions=Set.of("READ");
+            }
+            if(!Objects.equals(previous,workflow)&&PadWorkflows.PREPARATION.equals(workflow)&&jdbc.queryForObject("select (select count(*) from user_process_assignments where user_id in(select user_id from user_roles where role_id=?))+(select count(*) from user_station_grants where user_id in(select user_id from user_roles where role_id=?))",Integer.class,id,id)>0)
+                throw new IllegalArgumentException("Clear existing user process assignments before selecting Preparation and Dispatch; Station 0 access is automatic");
+        } else {
+            if(workflow!=null&&!Objects.equals(previous,workflow))throw new IllegalArgumentException("Built-in PAD workflows cannot be changed");
+            workflow=previous;
+        }
+        jdbc.update("update roles set pad_workflow=? where id=?",workflow,id);
         if(code.equals("STYLE_CONFIGURATOR")){modules.add("newstyle");if(modules.contains("styles"))throw new IllegalArgumentException("Style Configurator cannot have Style Management; use another role for editing");}
         for(String key:modules)if(jdbc.queryForObject("select count(*) from app_modules where key=? and active",Integer.class,key)==0)throw new IllegalArgumentException("Unknown module: "+key);
         if(Set.of("NW","ADMIN_IT").contains(code)&&(!pc||!modules.containsAll(Set.of("roles","users"))||(permissions!=null&&!permissions.containsAll(Set.of("ROLES","USERS","READ")))))throw new IllegalArgumentException("NW and IT Admin must retain PC user and role administration access");
@@ -92,6 +111,6 @@ public class RoleController {
         var detail=new LinkedHashMap<String,Object>();detail.put("before",before);detail.put("after",snapshot(id));
         jdbc.update("insert into audit_log(actor_id,action,object_type,object_id,outcome,detail) values (?,?,'ROLE',?,'SUCCESS',?::jsonb)",access.actor(),action,id,encode(detail));
     }
-    public record CreateRole(@NotBlank @Size(max=80) String name,@NotNull Set<String> modules,Boolean pcAccess,Boolean padAccess,Set<String> permissions){}
-    public record RoleCommand(Boolean pcAccess,Boolean padAccess,Set<String> permissions,Set<String> modules){}
+    public record CreateRole(@NotBlank @Size(max=80) String name,@NotNull Set<String> modules,Boolean pcAccess,Boolean padAccess,Set<String> permissions,String padWorkflow){}
+    public record RoleCommand(Boolean pcAccess,Boolean padAccess,Set<String> permissions,Set<String> modules,String padWorkflow){}
 }
