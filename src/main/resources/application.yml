@@ -2,6 +2,14 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
 spring:
+  servlet:
+    multipart:
+      max-file-size: 500000000B
+      max-request-size: 501000000B
+      file-size-threshold: 0B
+  mvc:
+    async:
+      request-timeout: 3600000
   application:
     name: nwtrack-api
   datasource:

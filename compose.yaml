@@ -48,6 +48,7 @@ services:
       LOG_TOTAL_SIZE_CAP: ${LOG_TOTAL_SIZE_CAP:-2GB}
     volumes:
       - ./logs/api:/var/log/nwtrack
+      - nwtrack-imports:/var/lib/nwtrack-imports
     expose: ["8080"]
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/actuator/health | grep -q UP"]
@@ -122,6 +123,7 @@ services:
 
 volumes:
   nwtrack-db:
+  nwtrack-imports:
 
 networks:
   backend:

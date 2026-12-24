@@ -10,6 +10,9 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 nwtrack
 RUN mkdir -p /var/log/nwtrack && chown nwtrack:nwtrack /var/log/nwtrack
+RUN mkdir -p /var/lib/nwtrack-imports/uploads /var/lib/nwtrack-imports/tmp && chown -R nwtrack:nwtrack /var/lib/nwtrack-imports
+ENV NWTRACK_IMPORTS_DIRECTORY=/var/lib/nwtrack-imports/uploads
+ENV JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=/var/lib/nwtrack-imports/tmp
 WORKDIR /app
 COPY --from=build /build/target/*.jar app.jar
 USER nwtrack
