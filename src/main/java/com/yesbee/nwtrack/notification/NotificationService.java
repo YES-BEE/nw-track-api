@@ -25,7 +25,7 @@ public class NotificationService {
                 and (exists(select 1 from user_roles ur join roles r on r.id=ur.role_id
                      where ur.user_id=n.recipient_user_id and r.active
                       and r.code in ('NW','ADMIN_IT','PRODUCTION_MANAGER','TOP_MANAGER'))
-                 or exists(select 1 from user_process_assignments a join stations s on s.id=p.station_id
+                 or exists(select 1 from effective_user_process_assignments a join stations s on s.id=p.station_id
                      where a.user_id=n.recipient_user_id and a.process_id=p.id and p.active and s.active))
                 """ : "";
         return "(" + LIVE_PAYLOAD + ") || jsonb_build_object('processExecutions',coalesce((" + """
@@ -55,7 +55,7 @@ public class NotificationService {
     }
     public void incoming(UUID stationId,Map<String,Object> payload){stationEvent(stationId,"INCOMING_LOT",payload);}
     public void stationEvent(UUID stationId,String eventType,Map<String,Object> payload){
-        jdbc.query("select distinct upa.user_id,u.username from user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id join users u on u.id=upa.user_id where p.station_id=? and upa.active_on_shift and p.active and s.active and u.enabled",rs->{
+        jdbc.query("select distinct upa.user_id,u.username from effective_user_process_assignments upa join processes p on p.id=upa.process_id join stations s on s.id=p.station_id join users u on u.id=upa.user_id where p.station_id=? and upa.active_on_shift and p.active and s.active and u.enabled",rs->{
             UUID userId=(UUID)rs.getObject(1);String username=rs.getString(2);
             try {
                 String body=jdbc.queryForObject("select ("+livePayload(true)+")::text from (select ?::jsonb payload,?::uuid recipient_user_id) n "+LIVE_JOIN+LIVE_COLUMNS,String.class,json.writeValueAsString(payload),userId);

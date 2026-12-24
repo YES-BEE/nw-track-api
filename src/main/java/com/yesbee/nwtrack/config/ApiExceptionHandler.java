@@ -45,7 +45,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(AuthenticationException.class)
     ProblemDetail unauthorized(AuthenticationException ex) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
-        detail.setTitle("Authentication failed"); detail.setProperty("code", "AUTHENTICATION_FAILED"); return detail;
+        detail.setTitle("Authentication failed"); detail.setProperty("code", ex instanceof org.springframework.security.authentication.DisabledException ? "ACCOUNT_DEACTIVATED" : "AUTHENTICATION_FAILED"); return detail;
     }
     @ExceptionHandler(BusinessRuleException.class)
     ProblemDetail businessRule(BusinessRuleException ex, HttpServletRequest request) {

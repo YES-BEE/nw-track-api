@@ -18,6 +18,8 @@ public class CredentialTokenValidator implements OAuth2TokenValidator<Jwt> {
         if (version instanceof Number number && account != null && token.getSubject() != null) {
             try {
                 UUID id=UUID.fromString(account);
+                Integer disabled=jdbc.queryForObject("select count(*) from users where id=? and lower(username)=lower(?) and not enabled",Integer.class,id,token.getSubject());
+                if(disabled!=null&&disabled>0)return OAuth2TokenValidatorResult.failure(new OAuth2Error("ACCOUNT_DEACTIVATED","Your account has been deactivated",null));
                 Integer matches = jdbc.queryForObject("select count(*) from users where id=? and lower(username)=lower(?) and enabled and credential_version=?",
                         Integer.class,id,token.getSubject(),number.longValue());
                 if (matches != null && matches == 1) return OAuth2TokenValidatorResult.success();

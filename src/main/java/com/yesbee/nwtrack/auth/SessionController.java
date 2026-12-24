@@ -33,6 +33,7 @@ public class SessionController {
         result.put("role",access.role(id));result.put("clientType",jwt.getClaimAsString("clientType"));
         result.put("permissions",access.effectivePermissions(id,Objects.requireNonNullElse(jwt.getClaimAsString("clientType"),"PC")));
         result.put("processAssignments",assignments.list(id));
+        result.put("stationAssignments",assignments.stations(id));
         result.put("modules",access.modulesForUsername(jwt.getSubject()));
         return result;
     }
@@ -58,6 +59,8 @@ public class SessionController {
     }
     @PostMapping("/refresh") @Transactional
     public AuthController.TokenResponse refresh(@Valid @RequestBody RefreshRequest r) {
+        var disabled=jdbc.queryForObject("select count(*) from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.expires_at>now() and not u.enabled",Integer.class,hash(r.refreshToken()));
+        if(disabled!=null&&disabled>0)throw new org.springframework.security.authentication.DisabledException("Your account has been deactivated");
         var sessions=jdbc.query("select rt.id,u.id,u.username,rt.client_type from refresh_tokens rt join users u on u.id=rt.user_id where rt.token_hash=? and rt.revoked_at is null and rt.expires_at>now() and u.enabled",(rs,n)->new SessionRow((UUID)rs.getObject(1),(UUID)rs.getObject(2),rs.getString(3),rs.getString(4)),hash(r.refreshToken()));
         if(sessions.isEmpty())throw new BadCredentialsException("Refresh token is invalid or expired");
         var session=sessions.getFirst();
