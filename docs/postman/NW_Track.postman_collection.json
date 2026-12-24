@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "169 normal requests in 26 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "181 normal requests in 29 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,6 +15,19 @@
                             ]
              },
     "item":  [
+{
+    "name": "UAT-003 Excel trolley imports",
+    "item": [
+        { "name": "Download trolley Excel template", "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports/template" }, "description": "Save the .xlsx template. Enter trolley codes and physical UIDs as Text." } },
+        { "name": "Upload Excel to create trolleys", "request": { "method": "POST", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports?mode=CREATE" }, "body": { "mode": "formdata", "formdata": [ { "key": "file", "type": "file", "src": "" } ] }, "description": "Select a local .xlsx file (up to 500,000,000 bytes). Copy the returned id to trolleyImportId. Validation does not create records." } },
+        { "name": "Upload Excel to match registered tags by name", "request": { "method": "POST", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports?mode=MATCH" }, "body": { "mode": "formdata", "formdata": [ { "key": "file", "type": "file", "src": "" } ] }, "description": "Use existing trolley codes and registered tag names. No UID is invented and existing assignments are never replaced." } },
+        { "name": "Check import status and result", "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports/{{trolleyImportId}}" }, "description": "Wait for READY or NEEDS_CORRECTION. Copy the reviewed revision to importRevision. After confirmation wait for COMMITTED." } },
+        { "name": "Review Excel validation rows", "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports/{{trolleyImportId}}/rows?page=0&size=25&filter=errors" }, "description": "Use all, errors, or ready. Optional errorCode filters by issue type. All issues include original Excel rows and corrections." } },
+        { "name": "Download annotated correction workbook", "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports/{{trolleyImportId}}/report" }, "description": "Download after processing. Correct Data and upload again, retaining all valid rows. Report metadata columns are ignored." } },
+        { "name": "Confirm reviewed trolley import", "request": { "method": "POST", "header": [ { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/imports/{{trolleyImportId}}/confirm" }, "body": { "mode": "raw", "raw": "{\n  \"revision\": {{importRevision}}\n}", "options": { "raw": { "language": "json" } } }, "description": "Confirm only READY with zero errors. Repeated confirmation of the same completed reference returns the saved result. New uploads still reject existing trolley codes." } },
+        { "name": "Read whole-fleet trolley summary", "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/trolleys/summary" }, "description": "Counts are independent of table page/search. Availability follows open lot links, not tag assignment." } }
+    ]
+},
 {
     "name": "Custom role PAD workflows",
     "item": [
