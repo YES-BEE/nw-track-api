@@ -24,12 +24,13 @@ public class ModuleAccessService {
             &&policy.requiresChange(access.actor()))
             throw new AccessDeniedException("Change your initial or reset credential before using the application");
 
+        if(path.equals("/api/v1/lot-lookup")&&method.equals("GET")){if("PC".equals(access.clientType()))requireAny("lots","styles","newstyle");else access.require("READ");return;}
         if("PAD".equals(access.clientType())&&access.styleConfigurator()){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");
             boolean assets=method.equals("GET")&&(path.matches("/api/v1/(?:trolleys|stations|processes|machines|storage-units|storage-locations)(?:/[^/]+)?"));
             if(tags||(assets&&!path.equals("/api/v1/trolleys/available"))){requireAny("tags");return;}
             boolean styles=method.equals("GET")&&(path.equals("/api/v1/styles")||path.matches("/api/v1/styles/[^/]+(?:/lots)?"));
-            boolean lots=method.equals("GET")&&(path.equals("/api/v1/lots")||path.matches("/api/v1/lots/[^/]+"));
+            boolean lots=method.equals("GET")&&(path.equals("/api/v1/lots")||path.matches("/api/v1/lots/[^/]+(?:/journey)?"));
             boolean mapping=(Set.of("PUT","DELETE").contains(method)&&path.matches("/api/v1/lots/[^/]+/trolley"))
                 ||(method.equals("POST")&&path.matches("/api/v1/lots/[^/]+/trolley-link"));
             boolean scan=method.equals("POST")&&path.equals("/api/v1/nfc/resolve");
@@ -40,6 +41,7 @@ public class ModuleAccessService {
                 ||path.matches("/api/v1/auth/sessions/[^/]+"))return;
             throw new AccessDeniedException("This endpoint is outside the Style Configurator PAD workflow");
         }
+        if(path.equals("/api/v1/lot-allocations/preview")){if(!"PC".equals(access.clientType()))throw new AccessDeniedException("Lot calculation is available in the Portal");requireAny("styles","newstyle","lots");return;}
         if("PC".equals(access.clientType())&&lotManagementPath(path)){
             requireAny("lots");return;
         }
@@ -87,7 +89,7 @@ public class ModuleAccessService {
         access.require(ApiAccessConfiguration.permission(path,method));
     }
     public static boolean lotManagementPath(String path){
-        return path.matches("/api/v1/lots(?:/[^/]+(?:/(?:timeline|cancel|trolley))?)?")
+        return path.matches("/api/v1/lots(?:/[^/]+(?:/(?:timeline|journey|cancel|trolley))?)?")
             ||path.matches("/api/v1/styles/[^/]+/lots");
     }
 }

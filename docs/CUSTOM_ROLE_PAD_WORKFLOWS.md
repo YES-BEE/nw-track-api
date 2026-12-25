@@ -20,3 +20,13 @@ Assignments are preserved. Switching a role with existing manual assignments to 
 V26 adds roles.pad_workflow and backfills the two supported built-in roles. Applied V25 is unchanged. Existing custom roles remain PAD-disabled until explicitly configured. Deploy the backend with V26 first, then Track and PAD. The implementation does not reset or deploy to the application database.
 
 The separate custom-role description field remains reverted. The Include deleted roles checkbox remains removed. Existing role-history expansion and bold module names are preserved.
+
+## Station 0 bootstrap
+
+API startup creates the required preparation Station 0 when it is missing, including after a fresh database bootstrap. Existing Station 0 IDs and configuration are preserved; an inactive Station 0 is not silently reactivated. No recipe process or manual user assignment is created. If a production station already uses code S0, it remains unchanged and the system station gets a separate internal code.
+
+READY-lot loading reports `STATION_ZERO_UNAVAILABLE` with a setup explanation when Station 0 is missing or inactive, rather than a generic resource-not-found response. The built-in Style Configurator and custom Preparation and Dispatch roles keep automatic loading access.
+
+## Current Process Execution work
+
+For Process Manager and custom Process Execution PAD sessions, the notifications feed also projects current active visits assigned to the user when no incoming-lot notification was recorded for that lot. This covers accounts or assignments created after dispatch. The projection uses current process/station activity and assignments, respects status/search/paging, and does not write or replay notification deliveries during GET requests. Existing incoming notifications retain their IDs and are not duplicated.

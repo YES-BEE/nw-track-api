@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.math.BigDecimal;
 
 @Service
 public class StyleRevisionService {
@@ -17,7 +18,8 @@ public class StyleRevisionService {
     public StyleRevisionService(JdbcTemplate jdbc,RouteDerivationService routes,ObjectMapper json){this.jdbc=jdbc;this.routes=routes;this.json=json;}
 
     @Transactional
-    public RevisionResult revise(UUID styleId,String description,List<UUID> processIds,Integer quantity,String reason,Scope scope,UUID actor,String actorRole){
+    public RevisionResult revise(UUID styleId,String description,List<UUID> processIds,Integer quantity,String reason,Scope scope,UUID actor,String actorRole){return reviseDecimal(styleId,description,processIds,quantity==null?null:BigDecimal.valueOf(quantity),reason,scope,actor,actorRole);}
+    @Transactional public RevisionResult reviseDecimal(UUID styleId,String description,List<UUID> processIds,BigDecimal quantity,String reason,Scope scope,UUID actor,String actorRole){
         if(processIds==null||processIds.isEmpty())throw new BusinessRuleException("STYLE_PROCESSES_REQUIRED","A Style revision requires at least one Process");
         Map<String,Object> style=jdbc.queryForMap("select id,style_number,description,status,version from styles where id=? for update",styleId);
         List<Map<String,Object>> beforeTemplate=template(styleId);
@@ -55,10 +57,10 @@ public class StyleRevisionService {
         }
         return pending;
     }
-    private void changeQuantity(UUID lot,int quantity,UUID actor,String reason){if(quantity<=0)throw new BusinessRuleException("INVALID_QUANTITY","Lot quantity must be positive");Integer old=jdbc.queryForObject("select quantity from lots where id=?",Integer.class,lot);if(old==null||old!=quantity){jdbc.update("insert into lot_quantity_changes(lot_id,old_quantity,new_quantity,actor_id,reason) values (?,?,?,?,?)",lot,old,quantity,actor,reason);jdbc.update("update lots set quantity=?,version=version+1 where id=?",quantity,lot);}}
+    private void changeQuantity(UUID lot,BigDecimal quantity,UUID actor,String reason){String unit=jdbc.queryForObject("select quantity_unit from lots where id=?",String.class,lot);LotAllocationService.quantity(quantity,unit,false);BigDecimal old=jdbc.queryForObject("select quantity from lots where id=?",BigDecimal.class,lot);if(old==null||old.compareTo(quantity)!=0){jdbc.update("insert into lot_quantity_changes(lot_id,old_quantity,new_quantity,actor_id,reason) values (?,?,?,?,?)",lot,old,quantity,actor,reason);jdbc.update("update lots set quantity=?,version=version+1 where id=?",quantity,lot);}}
     private void queueNotification(UUID lot,UUID revision,String reason){Map<String,Object> row=jdbc.queryForMap("select l.lot_number,l.current_route_sequence,lr.station_id from lots l join lot_route_entries lr on lr.lot_id=l.id and lr.sequence_no=l.current_route_sequence where l.id=?",lot);Map<String,Object> payload=new LinkedHashMap<>();payload.put("lotId",lot);payload.put("lotNumber",row.get("lot_number"));payload.put("destinationStationId",row.get("station_id"));payload.put("styleRevisionId",revision);payload.put("reason",reason);jdbc.update("insert into outbox_events(id,aggregate_type,aggregate_id,aggregate_version,event_type,payload) values (?,'LOT',?,1,'STYLE_ROUTE_CHANGED',?::jsonb)",UUID.randomUUID(),lot,toJson(payload));}
     private List<Map<String,Object>> template(UUID style){return jdbc.queryForList("select sp.sequence_no,p.id process_id,p.code,p.name,p.station_id from style_processes sp join processes p on p.id=sp.process_id where sp.style_id=? order by sp.sequence_no",style);}
-    private List<Map<String,Object>> lotSnapshot(UUID lot){return jdbc.queryForList("select lr.sequence_no route_sequence,lr.station_id,lr.status route_status,pe.id execution_id,pe.process_id,pe.sequence_no process_sequence,pe.status process_status from lot_route_entries lr join station_visits sv on sv.lot_route_entry_id=lr.id left join process_executions pe on pe.station_visit_id=sv.id where lr.lot_id=? order by lr.sequence_no,pe.sequence_no",lot);}
+    private List<Map<String,Object>> lotSnapshot(UUID lot){return jdbc.queryForList("select lr.sequence_no route_sequence,lr.station_id,lr.status route_status,pe.id execution_id,pe.process_id,pe.sequence_no process_sequence,pe.status process_status,p.name process_name,s.name station_name from lot_route_entries lr join station_visits sv on sv.lot_route_entry_id=lr.id left join process_executions pe on pe.station_visit_id=sv.id left join processes p on p.id=pe.process_id join stations s on s.id=lr.station_id where lr.lot_id=? order by lr.sequence_no,pe.sequence_no",lot);}
     private String toJson(Object value){try{return json.writeValueAsString(value);}catch(JsonProcessingException e){throw new IllegalStateException(e);}}
     public record RevisionResult(UUID revisionId,int revisionNumber,int affectedLots,Scope scope){}
 }
