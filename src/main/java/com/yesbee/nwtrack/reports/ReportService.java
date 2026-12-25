@@ -269,10 +269,10 @@ public class ReportService {
     private List<ReportModels.Section> delay(ReportModels.Prepared prepared,OffsetDateTime start,
                                              OffsetDateTime end,OffsetDateTime snapshot){
         var request=prepared.request();var filter=processFilter(prepared,start,end);
-        filter.add("pe.operator_id=?",request.operatorId());filter.raw("p.target_duration_seconds is not null");
+        filter.add("pe.operator_id=?",request.operatorId());filter.raw("pe.planned_duration_seconds is not null");
         List<Object> args=with(snapshot,filter.args());
         String base=processBase(filter.sql(),true).replace("p.name process_name,",
-            "p.name process_name,p.target_duration_seconds,");
+            "p.name process_name,pe.planned_duration_seconds target_duration_seconds,");
         String calculated=base+"""
             , calculated as (
              select report_rows.*,
@@ -502,8 +502,8 @@ public class ReportService {
              count(l.id) filter(where exists(
               select 1 from process_executions pe join station_visits sv on sv.id=pe.station_visit_id
               join processes p on p.id=pe.process_id join stations st on st.id=sv.station_id
-              where sv.lot_id=l.id and pe.started_at<d.day_end and p.target_duration_seconds is not null
-               and %s and %s and extract(epoch from (least(coalesce(pe.completed_at,d.day_end),d.day_end)-pe.started_at))>p.target_duration_seconds
+              where sv.lot_id=l.id and pe.started_at<d.day_end and pe.planned_duration_seconds is not null
+               and %s and %s and extract(epoch from (least(coalesce(pe.completed_at,d.day_end),d.day_end)-pe.started_at))>pe.planned_duration_seconds
              )) delayed_lots,
              round(avg(extract(epoch from (l.completed_at-l.started_at))/60.0)
                filter(where l.completed_at>=d.day_start and l.completed_at<d.day_end and l.started_at is not null),2)

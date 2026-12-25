@@ -24,6 +24,7 @@ public class ModuleAccessService {
             &&policy.requiresChange(access.actor()))
             throw new AccessDeniedException("Change your initial or reset credential before using the application");
 
+        if(path.matches("/api/v1/lots/[^/]+/(?:cancel|administration|confirm-removal|resume-production)")&&!"PC".equals(access.clientType()))throw new AccessDeniedException("Lot administration is available in the Portal only");
         if(path.equals("/api/v1/lot-lookup")&&method.equals("GET")){if("PC".equals(access.clientType()))requireAny("lots","styles","newstyle");else access.require("READ");return;}
         if("PAD".equals(access.clientType())&&access.styleConfigurator()){
             boolean tags=path.matches("/api/v1/nfc-tags(?:/[^/]+(?:/status)?)?")||path.matches("/api/v1/nfc-assignments(?:/[^/]+(?:/history)?)?");
@@ -89,7 +90,7 @@ public class ModuleAccessService {
         access.require(ApiAccessConfiguration.permission(path,method));
     }
     public static boolean lotManagementPath(String path){
-        return path.matches("/api/v1/lots(?:/[^/]+(?:/(?:timeline|journey|cancel|trolley))?)?")
+        return path.matches("/api/v1/lots(?:/[^/]+(?:/(?:timeline|journey|cancel|trolley|administration|confirm-removal|resume-production))?)?")
             ||path.matches("/api/v1/styles/[^/]+/lots");
     }
 }

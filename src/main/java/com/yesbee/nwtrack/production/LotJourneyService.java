@@ -26,7 +26,7 @@ public class LotJourneyService {
  private String string(Object value){return value==null?null:value.toString();}
  private Map<String,Object> detail(Object value){if(value==null)return Map.of();try{return json.readValue(value.toString(),new TypeReference<Map<String,Object>>(){});}catch(Exception ex){throw new IllegalStateException("Unreadable recorded journey detail",ex);}}
  private Event event(String source,Map<String,Object> row,String type,OffsetDateTime at,UUID visit,UUID execution,String station,String process,String resource,String from,String to,Map<String,Object> detail){
-  return new Event(source+":"+row.get("id")+":"+type,type,at,Objects.requireNonNullElse(string(row.get("actor_name")),"Not recorded"),visit,execution,station,process,resource,from,to,string(row.get("reason")),detail);
+  return new Event(source+":"+row.get("id")+":"+type,type,at,Objects.requireNonNullElse(string(row.get("actor_name")),"Not recorded"),visit,execution,station,process,resource,from,to,string(row.get("reason"))==null?string(detail.get("reason")):string(row.get("reason")),detail);
  }
  @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
  public Journey journey(UUID lot){
@@ -35,7 +35,7 @@ public class LotJourneyService {
    "coalesce((select max(revision_no) from lot_route_revisions where lot_id=l.id),0) revision,"+LotProgressSql.columns(true)+
    " from lots l join styles s on s.id=l.style_id left join lot_production_groups g on g.id=l.group_id "+LotProgressSql.JOIN+" where l.id=?",lot);
   var visits=jdbc.queryForList("select sv.id,sv.station_id,s.code station_code,s.name station_name,lr.sequence_no,sv.status,sv.dispatched_at,sv.received_at,sv.completed_at from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id join stations s on s.id=sv.station_id where sv.lot_id=? order by lr.sequence_no,sv.id",lot);
-  var route=jdbc.queryForList("select pe.id,sv.id visit_id,s.code station_code,s.name station_name,lr.sequence_no visit_sequence,pe.sequence_no process_sequence,p.id process_id,p.code process_code,p.name process_name,p.quality,pe.status,pe.started_at,pe.completed_at from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id join stations s on s.id=sv.station_id join process_executions pe on pe.station_visit_id=sv.id join processes p on p.id=pe.process_id where sv.lot_id=? and not(pe.status='SKIPPED' and coalesce(pe.reason,'') like 'Superseded by Manager route revision:%') order by lr.sequence_no,pe.sequence_no,pe.id",lot);
+  var route=jdbc.queryForList("select pe.id,sv.id visit_id,s.code station_code,s.name station_name,lr.sequence_no visit_sequence,pe.sequence_no process_sequence,p.id process_id,p.code process_code,p.name process_name,p.quality,pe.status,pe.planned_duration_seconds,pe.started_at,pe.completed_at from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id join stations s on s.id=sv.station_id join process_executions pe on pe.station_visit_id=sv.id join processes p on p.id=pe.process_id where sv.lot_id=? and not(pe.status='SKIPPED' and coalesce(pe.reason,'') like 'Superseded by Manager route revision:%') order by lr.sequence_no,pe.sequence_no,pe.id",lot);
   var events=new ArrayList<Event>();
   var recorded=jdbc.queryForList("select e.*,u.display_name actor_name,s.name station_name from lot_journey_events e left join users u on u.id=e.actor_id left join station_visits sv on sv.id=e.station_visit_id left join stations s on s.id=sv.station_id where e.lot_id=? order by e.occurred_at,e.id",lot);
   Set<String> captured=new HashSet<>();
@@ -68,7 +68,7 @@ public class LotJourneyService {
   // Only attach an otherwise unlinked event when a unique recorded visit time window proves it.
   var linked=new ArrayList<Event>();for(var e:events){UUID visit=e.visitId();if(visit==null&&e.station()!=null){for(int i=0;i<visits.size();i++){var v=visits.get(i);var start=time(v.get("dispatched_at"));var end=i+1<visits.size()?time(visits.get(i+1).get("dispatched_at")):null;if(e.station().equals(v.get("station_name"))&&start!=null&&!e.occurredAt().isBefore(start)&&(end==null||e.occurredAt().isBefore(end)))visit=uuid(v.get("id"));}}linked.add(new Event(e.id(),e.type(),e.occurredAt(),e.actor(),visit,e.executionId(),e.station(),e.process(),e.resource(),e.fromLocation(),e.toLocation(),e.reason(),e.detail()));}
   for(var visit:visits){UUID id=uuid(visit.get("id"));visit.put("events",linked.stream().filter(e->id.equals(e.visitId())).toList());}
-  String physical=physical(summary);summary.put("confirmed_location",physical);summary.put("location_note","CANCELLED".equals(summary.get("status"))?"Physical location after cancellation is not recorded by the existing cancellation workflow":null);
+  String physical=physical(summary);summary.put("confirmed_location",physical);summary.put("location_note","CANCELLED".equals(summary.get("status"))?"Cancellation retains the last recorded location and any occupied resources until manual removal is confirmed":null);
   summary.put("destination",Set.of("DISPATCHED").contains(string(summary.get("status")))?visits.stream().filter(v->"DISPATCHED".equals(v.get("status"))).map(v->string(v.get("station_name"))).findFirst().orElse(null):null);
   var groups=summary.get("group_id")==null?List.<Map<String,Object>>of():jdbc.queryForList("select l.id,l.lot_number,l.quantity,l.quantity_unit,l.status,l.created_at,l.completed_at,extract(epoch from(coalesce(l.completed_at,l.cancelled_at,transaction_timestamp())-l.created_at))::bigint recorded_elapsed_seconds,"+LotProgressSql.columns(true)+" from lots l "+LotProgressSql.JOIN+" where l.group_id=? and "+access.lotPredicate("l.id")+" order by l.lot_sequence,l.id",summary.get("group_id"));
   boolean qualityAvailable="PC".equals(access.clientType())?Set.of("NW","ADMIN_IT").contains(access.role()):!access.styleConfigurator();
@@ -97,7 +97,7 @@ public class LotJourneyService {
  }
  private static int priority(String type){return switch(type){case "PRODUCTION_RELEASED","LOT_CREATED"->0;case "TROLLEY_LINKED"->10;case "DISPATCHED","REQUESTED"->20;case "ACCEPTED"->25;case "RECEIVED_COMBINED","RECEIVED_AND_PLACED","ARRIVED"->30;case "STORAGE_IN","STORAGE_OUT","PROCESS_CHOSEN"->40;case "PROCESS_STARTED","PROCESS_RESUMED"->50;case "PROCESS_PAUSED","PROCESS_BLOCKED"->60;case "PROCESS_FINISHED","PROCESS_SKIPPED"->70;case "CANCELLED","RECORDED_COMPLETION","FINAL_UNLOADING"->90;default->80;};}
  public static Timing timing(List<Event> events,OffsetDateTime asOf,OffsetDateTime completed,OffsetDateTime cancelled){
-  var categories=new LinkedHashMap<String,Long>();for(String key:List.of("PREPARATION","APPROVAL_WAITING","TRANSPORT_RELATED","TRANSIT","ARRIVAL_WAITING","STORAGE","STORAGE_TO_PROCESS","LOADING","PROCESSING","PAUSED","UNLOADING","WAITING","UNMEASURED"))categories.put(key,0L);
+  var categories=new LinkedHashMap<String,Long>();for(String key:List.of("PREPARATION","APPROVAL_WAITING","TRANSPORT_RELATED","TRANSIT","ARRIVAL_WAITING","STORAGE","STORAGE_TO_PROCESS","LOADING","PROCESSING","PAUSED","UNLOADING","WAITING","SUSPENDED","UNMEASURED"))categories.put(key,0L);
   var intervals=new ArrayList<Interval>();OffsetDateTime start=events.stream().filter(e->e.type().equals("PRODUCTION_RELEASED")||e.type().equals("LOT_CREATED")).map(Event::occurredAt).min(OffsetDateTime::compareTo).orElse(null);
   boolean knownStart=events.stream().anyMatch(e->e.type().equals("PRODUCTION_RELEASED"));OffsetDateTime finalUnload=events.stream().filter(e->e.type().equals("FINAL_UNLOADING")).map(Event::occurredAt).max(OffsetDateTime::compareTo).orElse(null);
   OffsetDateTime stop=finalUnload!=null?finalUnload:completed!=null?completed:cancelled!=null?cancelled:asOf;boolean running=finalUnload==null&&completed==null&&cancelled==null;
@@ -105,12 +105,15 @@ public class LotJourneyService {
   OffsetDateTime cursor=start;String state=knownStart?"PREPARATION":"UNMEASURED",previous=null;
   for(var event:events){if(event.occurredAt().isBefore(start)||event.occurredAt().isAfter(stop))continue;
    String next=switch(event.type()){
+    case "CANCELLED"->"SUSPENDED";
+    case "PRODUCTION_RESUMED"->"IN_STORAGE".equals(event.detail().get("restoredStatus"))?"STORAGE":"DISPATCHED".equals(event.detail().get("restoredStatus"))?"TRANSIT":"WAITING";
     case "PRODUCTION_RELEASED"->"PREPARATION";case "REQUESTED"->"APPROVAL_WAITING";case "ACCEPTED"->"TRANSIT".equals(state)?"TRANSIT":"TRANSPORT_RELATED";case "ARRIVED"->"ARRIVAL_WAITING";
     case "TROLLEY_LINKED"->"TRANSIT".equals(state)?"TRANSIT":"WAITING";case "DISPATCHED"->"TRANSIT";case "RECEIVED_COMBINED"->"UNMEASURED";
     case "RECEIVED_AND_PLACED"->"STORAGE".equals(event.detail().get("destinationType"))?"STORAGE":"LOADING";
     case "STORAGE_IN"->"STORAGE";case "STORAGE_OUT"->"STORAGE_TO_PROCESS";case "PROCESS_CHOSEN"->"LOADING";
     case "PROCESS_STARTED","PROCESS_RESUMED"->"PROCESSING";case "PROCESS_PAUSED","PROCESS_BLOCKED"->"PAUSED";case "PROCESS_FINISHED","PROCESS_SKIPPED"->"UNLOADING";default->state;
    };
+   if("SUSPENDED".equals(state)&&!"PRODUCTION_RESUMED".equals(event.type()))next="SUSPENDED";
    if(!next.equals(state)){long seconds=Math.max(0,Duration.between(cursor,event.occurredAt()).getSeconds());if(seconds>0){intervals.add(new Interval(state,cursor,event.occurredAt(),seconds,false,previous,event.id()));categories.merge(state,seconds,Long::sum);}cursor=event.occurredAt();state=next;previous=event.id();}
   }
   long tail=Math.max(0,Duration.between(cursor,stop).getSeconds());if(tail>0){intervals.add(new Interval(state,cursor,stop,tail,running,previous,null));categories.merge(state,tail,Long::sum);}

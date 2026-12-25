@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "200 manual requests in 31 folders. Collections normally return {items,page,size,totalElements}; read-only lot lookup returns {items} and allocation preview returns its calculated plan. No scripts or automatic ID/token capture. Discover /auth/credential-policy before login, change initial/reset credentials, and copy tokens and resource UUIDs manually. Local changes include V27 fixed style units, decimal kg/whole pieces, four allocation modes, production groups, recorded lot journey and read-only lookup; corrected Style Configurator trolley-tag and atomic PAD Link & Dispatch access; automatic Station 0 bootstrap; current assigned Process Execution work for accounts/assignments created after dispatch. The UI label Style Name still uses styleNumber in API commands. See docs/postman/README.md, CUSTOM_ROLE_PAD_WORKFLOWS.md and the role/credential guides. Examples are alternative flows: choose the proper role, PC/PAD login and matching style unit before sending writes.",
+                 "description":  "203 manual requests in 32 folders. Collections normally return {items,page,size,totalElements}; read-only lot lookup returns {items} and allocation preview returns its calculated plan. No scripts or automatic ID/token capture. Discover /auth/credential-policy before login, change initial/reset credentials, and copy tokens and resource UUIDs manually. Local changes include V28 fixed style units, decimal kg/whole pieces, four allocation modes, production groups, recorded lot journey and read-only lookup; corrected Style Configurator trolley-tag and atomic PAD Link & Dispatch access; automatic Station 0 bootstrap; current assigned Process Execution work for accounts/assignments created after dispatch. The UI label Style Name still uses styleNumber in API commands. See docs/postman/README.md, CUSTOM_ROLE_PAD_WORKFLOWS.md and the role/credential guides. Examples are alternative flows: choose the proper role, PC/PAD login and matching style unit before sending writes. V29 adds Portal cancellation with retained resources, manual removal confirmation and same-ID reviewed resume; no PAD unloading tasks. V30 moves target duration to each style process occurrence; execution snapshots drive station delay and delay reports. Existing execution targets are retained.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -15,6 +15,106 @@
                             ]
              },
     "item":  [
+{
+    "name": "Lot cancellation and resume",
+    "description": "Portal-only administration without unloading tasks or NFC removal scans. Cancel preserves resources and suspends unfinished steps. Read administration, manually copy current lotVersion/styleVersion, inspect resource UUIDs and verify physical facts before writes. Existing cancelled lots without snapshots cannot safely resume. NW/ADMIN_IT retain administrative override; custom roles receive no implicit administration rights.",
+    "item": [
+        {
+            "name": "GET /api/v1/lots/{id}/administration",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/administration",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lots",
+                        "{{lotId}}",
+                        "administration"
+                    ]
+                },
+                "description": "Returns role-scoped cancel/resume/confirmRemoval flags, allocated resources, cancellation snapshot, latest remaining route, completed work and current lot/style versions. A resumeBlockedReason indicates completed work conflicts with the latest recipe."
+            },
+            "response": []
+        },
+        {
+            "name": "POST /api/v1/lots/{id}/confirm-removal",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/confirm-removal",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lots",
+                        "{{lotId}}",
+                        "confirm-removal"
+                    ]
+                },
+                "description": "PC Lots module plus authorised role: Production Manager/admin; own Style Configurator lot at Station 0; Process Manager assigned to current process. Select only physically emptied resource IDs. Uses current lotVersion; stale or foreign resources are rejected. Frees only selected resources and leaves the lot cancelled.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"resourceIds\": [\n    \"{{trolleyId}}\"\n  ],\n  \"version\": 0,\n  \"reason\": \"Garments physically removed from the selected trolley\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": []
+        },
+        {
+            "name": "POST /api/v1/lots/{id}/resume-production",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/resume-production",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "lots",
+                        "{{lotId}}",
+                        "resume-production"
+                    ]
+                },
+                "description": "Portal managers only. Read administration and verify the recorded physical location, quantity and remaining route. Send current versions, quantity, confirmed=true and reason. The server records its own location/resource snapshot in the audit. Unknown or removed locations block resume; this endpoint does not move garments.",
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"version\": 0,\n  \"styleVersion\": 0,\n  \"quantity\": 10,\n  \"reason\": \"Production restarted after review\",\n  \"confirmed\": true\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                }
+            },
+            "response": []
+        }
+    ]
+},
 {
     "name": "Lot allocation and journey",
     "description": "V27 unit-aware allocation examples and the shared recorded journey. Use a PC token for calculations and creation. Read-only lot lookup/journey also support authorized PAD sessions. Each example is an alternative manual request, not a collection runner sequence.",
@@ -526,10 +626,10 @@
                         "styles"
                     ]
                 },
-                "description": "PC: Style Name is sent using styleNumber. Copy id to styleId, then release to create six whole-piece lots. The style unit becomes fixed. This is an alternative to the kg example, not another step in that same flow.",
+                "description": "PC: Style Name is sent using styleNumber. Copy id to styleId, then release to create six whole-piece lots. The style unit becomes fixed. This is an alternative to the kg example, not another step in that same flow. Each ordered processes entry owns an optional targetDurationSeconds (positive whole seconds, or null for no target); repeated process IDs may have different targets. Legacy processIds is accepted separately, never with processes.",
                 "body": {
                     "mode": "raw",
-                    "raw": "{\n  \"styleNumber\": \"Pieces Style {{$timestamp}}\",\n  \"description\": \"Whole-piece allocation example\",\n  \"processIds\": [\n    \"{{processId}}\",\n    \"{{qualityProcessId}}\"\n  ],\n  \"quantityUnit\": \"PIECES\",\n  \"allocation\": {\n    \"quantityUnit\": \"PIECES\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"EQUAL\"\n  }\n}",
+                    "raw": "{\n  \"styleNumber\": \"Pieces Style {{$timestamp}}\",\n  \"description\": \"Whole-piece allocation example\",\n  \"quantityUnit\": \"PIECES\",\n  \"allocation\": {\n    \"quantityUnit\": \"PIECES\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"EQUAL\"\n  },\n  \"processes\": [\n    {\n      \"processId\": \"{{processId}}\",\n      \"targetDurationSeconds\": 600\n    },\n    {\n      \"processId\": \"{{qualityProcessId}}\",\n      \"targetDurationSeconds\": 600\n    }\n  ]\n}",
                     "options": {
                         "raw": {
                             "language": "json"
@@ -917,10 +1017,16 @@
                         {
                             "key": "status",
                             "value": "DISPATCHED"
+                        },
+                        {
+                            "key": "processStatus",
+                            "value": "PAUSED",
+                            "disabled": true,
+                            "description": "Current assigned paused processes only, applied before search, counts and pagination. Includes reactivated lots at AT_STATION; excludes cancellations."
                         }
                     ]
                 },
-                "description": "Switch username/clientType=PAD and log in as the Process Manager (or custom PROCESS_EXECUTION role) assigned to the lot's current process. Replace accessToken manually. DISPATCHED work is visible even when the manager account/assignment was created after dispatch, without replaying notification deliveries. Work at unrelated/future stations is not added to this feed. Response is {items,page,size,totalElements}."
+                "description": "Switch username/clientType=PAD and log in as the Process Manager (or custom PROCESS_EXECUTION role) assigned to the lot's current process. Replace accessToken manually. DISPATCHED work is visible even when the manager account/assignment was created after dispatch, without replaying notification deliveries. Work at unrelated/future stations is not added to this feed. Response is {items,page,size,totalElements}. Optional processStatus=PAUSED selects current assigned paused work, including reactivated lots at AT_STATION, before paging. Leave disabled for all process states."
             }
         }
     ]
@@ -2908,10 +3014,10 @@
             "{{styleId}}"
         ]
     },
-    "description": "Update a DRAFT style and replace its allocation. The example produces six kg lots: 91.67, 91.67, 91.67, 91.67, 91.66, 91.66. Use the style's existing fixed unit; it cannot be changed once set. A draft update without allocation clears the saved allocation; use lotCount=0 and quantity=null to save without planned lots.",
+    "description": "Update a DRAFT style and replace its allocation. The example produces six kg lots: 91.67, 91.67, 91.67, 91.67, 91.66, 91.66. Use the style's existing fixed unit; it cannot be changed once set. A draft update without allocation clears the saved allocation; use lotCount=0 and quantity=null to save without planned lots. Each ordered processes entry owns an optional targetDurationSeconds (positive whole seconds, or null for no target); repeated process IDs may have different targets. Legacy processIds is accepted separately, never with processes.",
     "body": {
         "mode": "raw",
-        "raw": "{\n  \"description\": \"Updated draft style allocation\",\n  \"processIds\": [\n    \"{{processId}}\",\n    \"{{qualityProcessId}}\"\n  ],\n  \"quantityUnit\": \"KG\",\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"EQUAL\"\n  }\n}",
+        "raw": "{\n  \"description\": \"Updated draft style allocation\",\n  \"quantityUnit\": \"KG\",\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"EQUAL\"\n  },\n  \"processes\": [\n    {\n      \"processId\": \"{{processId}}\",\n      \"targetDurationSeconds\": 600\n    },\n    {\n      \"processId\": \"{{qualityProcessId}}\",\n      \"targetDurationSeconds\": 600\n    }\n  ]\n}",
         "options": {
             "raw": {
                 "language": "json"
@@ -3430,10 +3536,10 @@
             "styles"
         ]
     },
-    "description": "PC: create a style with an explicit fixed quantityUnit (KG or PIECES) and an exact allocation. The UI label Style Name maps to the existing styleNumber API field. This example saves 550 kg as five 100 kg lots and one 50 kg remainder. Saving a DRAFT does not create lots; release creates the saved plan. Copy id to styleId. The legacy lotCount/quantity form remains supported; do not combine it with an allocation.",
+    "description": "PC: create a style with an explicit fixed quantityUnit (KG or PIECES) and an exact allocation. The UI label Style Name maps to the existing styleNumber API field. This example saves 550 kg as five 100 kg lots and one 50 kg remainder. Saving a DRAFT does not create lots; release creates the saved plan. Copy id to styleId. The legacy lotCount/quantity form remains supported; do not combine it with an allocation. Each ordered processes entry owns an optional targetDurationSeconds (positive whole seconds, or null for no target); repeated process IDs may have different targets. Legacy processIds is accepted separately, never with processes.",
     "body": {
         "mode": "raw",
-        "raw": "{\n  \"styleNumber\": \"Sample Style {{$timestamp}}\",\n  \"description\": \"Sample kg production style\",\n  \"processIds\": [\n    \"{{processId}}\",\n    \"{{qualityProcessId}}\"\n  ],\n  \"quantityUnit\": \"KG\",\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"FULL_REMAINDER\"\n  }\n}",
+        "raw": "{\n  \"styleNumber\": \"Sample Style {{$timestamp}}\",\n  \"description\": \"Sample kg production style\",\n  \"quantityUnit\": \"KG\",\n  \"allocation\": {\n    \"quantityUnit\": \"KG\",\n    \"totalQuantity\": 550,\n    \"targetLotSize\": 100,\n    \"mode\": \"FULL_REMAINDER\"\n  },\n  \"processes\": [\n    {\n      \"processId\": \"{{processId}}\",\n      \"targetDurationSeconds\": 600\n    },\n    {\n      \"processId\": \"{{qualityProcessId}}\",\n      \"targetDurationSeconds\": 600\n    }\n  ]\n}",
         "options": {
             "raw": {
                 "language": "json"
@@ -3571,10 +3677,10 @@
             "unstarted"
         ]
     },
-    "description": "Manager route/quantity revision using the selected unstarted or in-progress scope. Quantity, when supplied, must match each affected lot's fixed unit: at most two decimals for KG, whole numbers for PIECES. The reason and removed steps appear in the journey. This is not a Style Configurator preparation action.",
+    "description": "Manager route/quantity revision using the selected unstarted or in-progress scope. Quantity, when supplied, must match each affected lot's fixed unit: at most two decimals for KG, whole numbers for PIECES. The reason and removed steps appear in the journey. This is not a Style Configurator preparation action. Each ordered processes entry owns an optional targetDurationSeconds (positive whole seconds, or null for no target); repeated process IDs may have different targets. Legacy processIds is accepted separately, never with processes.",
     "body": {
         "mode": "raw",
-        "raw": "{\r\n    \"description\":  \"Revised style\",\r\n    \"processIds\":  [\r\n                       \"{{processId}}\",\r\n                       \"{{qualityProcessId}}\"\r\n                   ],\r\n    \"quantity\":  100,\r\n    \"reason\":  \"Approved change\"\r\n}",
+        "raw": "{\n  \"description\": \"Revised style\",\n  \"quantity\": 100,\n  \"reason\": \"Approved change\",\n  \"processes\": [\n    {\n      \"processId\": \"{{processId}}\",\n      \"targetDurationSeconds\": 600\n    },\n    {\n      \"processId\": \"{{qualityProcessId}}\",\n      \"targetDurationSeconds\": 600\n    }\n  ]\n}",
         "options": {
             "raw": {
                 "language": "json"
@@ -3611,10 +3717,10 @@
             "in-progress"
         ]
     },
-    "description": "Manager route/quantity revision using the selected unstarted or in-progress scope. Quantity, when supplied, must match each affected lot's fixed unit: at most two decimals for KG, whole numbers for PIECES. The reason and removed steps appear in the journey. This is not a Style Configurator preparation action.",
+    "description": "Manager route/quantity revision using the selected unstarted or in-progress scope. Quantity, when supplied, must match each affected lot's fixed unit: at most two decimals for KG, whole numbers for PIECES. The reason and removed steps appear in the journey. This is not a Style Configurator preparation action. Each ordered processes entry owns an optional targetDurationSeconds (positive whole seconds, or null for no target); repeated process IDs may have different targets. Legacy processIds is accepted separately, never with processes.",
     "body": {
         "mode": "raw",
-        "raw": "{\r\n    \"description\":  \"Revised style\",\r\n    \"processIds\":  [\r\n                       \"{{processId}}\",\r\n                       \"{{qualityProcessId}}\"\r\n                   ],\r\n    \"quantity\":  100,\r\n    \"reason\":  \"Approved change\"\r\n}",
+        "raw": "{\n  \"description\": \"Revised style\",\n  \"quantity\": 100,\n  \"reason\": \"Approved change\",\n  \"processes\": [\n    {\n      \"processId\": \"{{processId}}\",\n      \"targetDurationSeconds\": 600\n    },\n    {\n      \"processId\": \"{{qualityProcessId}}\",\n      \"targetDurationSeconds\": 600\n    }\n  ]\n}",
         "options": {
             "raw": {
                 "language": "json"
@@ -3768,41 +3874,41 @@
                                   {
                                       "name":  "POST /api/v1/lots/{id}/cancel",
                                       "request":  {
-                                                      "method":  "POST",
-                                                      "header":  [
-                                                                     {
-                                                                         "key":  "Accept",
-                                                                         "value":  "application/json"
-                                                                     },
-                                                                     {
-                                                                         "key":  "Content-Type",
-                                                                         "value":  "application/json"
-                                                                     }
-                                                                 ],
-                                                      "url":  {
-                                                                  "raw":  "{{baseUrl}}/api/v1/lots/{{lotId}}/cancel",
-                                                                  "host":  [
-                                                                               "{{baseUrl}}"
-                                                                           ],
-                                                                  "path":  [
-                                                                               "api",
-                                                                               "v1",
-                                                                               "lots",
-                                                                               "{{lotId}}",
-                                                                               "cancel"
-                                                                           ]
-                                                              },
-                                                      "description":  "Permission and station/process scope are enforced by the API. PC/PAD is selected at login. Destructive-looking Delete requests deactivate/unassign and preserve history.",
-                                                      "body":  {
-                                                                   "mode":  "raw",
-                                                                   "raw":  "{\r\n    \"reason\":  \"Order cancelled\"\r\n}",
-                                                                   "options":  {
-                                                                                   "raw":  {
-                                                                                               "language":  "json"
-                                                                                           }
-                                                                               }
-                                                               }
-                                                  }
+    "method": "POST",
+    "header": [
+        {
+            "key": "Accept",
+            "value": "application/json"
+        },
+        {
+            "key": "Content-Type",
+            "value": "application/json"
+        }
+    ],
+    "url": {
+        "raw": "{{baseUrl}}/api/v1/lots/{{lotId}}/cancel",
+        "host": [
+            "{{baseUrl}}"
+        ],
+        "path": [
+            "api",
+            "v1",
+            "lots",
+            "{{lotId}}",
+            "cancel"
+        ]
+    },
+    "description": "Portal-only. Cancel with a mandatory reason (maximum 500 characters). Production Manager/admin or Style Configurator for own styles/lots, with Lots module. Completed lots cannot cancel. Resources remain occupied; unfinished processes become SUSPENDED. Cancelled lots stay searchable and can resume through the separate reviewed action.",
+    "body": {
+        "mode": "raw",
+        "raw": "{\r\n    \"reason\":  \"Order cancelled\"\r\n}",
+        "options": {
+            "raw": {
+                "language": "json"
+            }
+        }
+    }
+}
                                   }
                               ]
                  },
@@ -5347,46 +5453,52 @@
                                   {
                                       "name":  "GET /api/v1/notifications",
                                       "request":  {
-    "method": "GET",
-    "header": [
-        {
-            "key": "Accept",
-            "value": "application/json"
-        }
-    ],
-    "url": {
-        "raw": "{{baseUrl}}/api/v1/notifications?page=0&size=20",
-        "host": [
-            "{{baseUrl}}"
-        ],
-        "path": [
-            "api",
-            "v1",
-            "notifications"
-        ],
-        "query": [
-            {
-                "key": "page",
-                "value": "0"
-            },
-            {
-                "key": "size",
-                "value": "20"
-            },
-            {
-                "key": "status",
-                "value": "DISPATCHED",
-                "disabled": true
-            },
-            {
-                "key": "search",
-                "value": "{{lotLookupQuery}}",
-                "disabled": true
-            }
-        ]
-    },
-    "description": "PAD Process Manager/current Process Execution work feed. Uses page/size, optional search and exact status; limit is not a supported paging parameter. The feed combines saved notifications with current active assigned visits when an incoming notification was never stored, including managers created or assigned after dispatch. Existing incoming deliveries keep their IDs without duplicates. Generated current-work rows use the visit UUID as a stable id. GET does not write or replay notifications; removed, unrelated or inactive assignments do not create new work entries."
-}
+                                          "method": "GET",
+                                          "header": [
+                                              {
+                                                  "key": "Accept",
+                                                  "value": "application/json"
+                                              }
+                                          ],
+                                          "url": {
+                                              "raw": "{{baseUrl}}/api/v1/notifications?page=0&size=20",
+                                              "host": [
+                                                  "{{baseUrl}}"
+                                              ],
+                                              "path": [
+                                                  "api",
+                                                  "v1",
+                                                  "notifications"
+                                              ],
+                                              "query": [
+                                                  {
+                                                      "key": "page",
+                                                      "value": "0"
+                                                  },
+                                                  {
+                                                      "key": "size",
+                                                      "value": "20"
+                                                  },
+                                                  {
+                                                      "key": "status",
+                                                      "value": "DISPATCHED",
+                                                      "disabled": true
+                                                  },
+                                                  {
+                                                      "key": "search",
+                                                      "value": "{{lotLookupQuery}}",
+                                                      "disabled": true
+                                                  },
+                                                  {
+                                                      "key": "processStatus",
+                                                      "value": "PAUSED",
+                                                      "disabled": true,
+                                                      "description": "Current assigned paused processes only, applied before search, counts and pagination. Includes reactivated lots at AT_STATION; excludes cancellations."
+                                                  }
+                                              ]
+                                          },
+                                          "description": "PAD Process Manager/current Process Execution work feed. Uses page/size, optional search and exact status; limit is not a supported paging parameter. The feed combines saved notifications with current active assigned visits when an incoming notification was never stored, including managers created or assigned after dispatch. Existing incoming deliveries keep their IDs without duplicates. Generated current-work rows use the visit UUID as a stable id. GET does not write or replay notifications; removed, unrelated or inactive assignments do not create new work entries. Optional processStatus=PAUSED selects current assigned paused work, including reactivated lots at AT_STATION, before paging. Leave disabled for all process states."
+                                      }
                                   }
                               ]
                  },
