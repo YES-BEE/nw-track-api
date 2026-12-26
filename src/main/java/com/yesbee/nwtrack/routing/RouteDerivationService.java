@@ -21,7 +21,9 @@ public class RouteDerivationService {
         }
         return List.copyOf(route);
     }
-    public record SelectedProcess(UUID processId, String processCode, int sequence, UUID stationId, String stationCode) {}
+    public record SelectedProcess(UUID processId, String processCode, int sequence, UUID stationId, String stationCode,Integer targetDurationSeconds) {
+        public SelectedProcess(UUID processId,String processCode,int sequence,UUID stationId,String stationCode){this(processId,processCode,sequence,stationId,stationCode,null);}
+    }
     public record RouteEntry(int sequence, UUID stationId, String stationCode, List<SelectedProcess> processes) {
         public RouteEntry { processes = Objects.requireNonNull(processes); }
     }

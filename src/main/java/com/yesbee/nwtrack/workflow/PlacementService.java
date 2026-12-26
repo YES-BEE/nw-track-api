@@ -30,7 +30,8 @@ public class PlacementService {
     @Transactional
     public PlacementResult receiveAndPlace(UUID visitId, UUID operatorId, PlacementCommand command) {
         UUID lotId = jdbc.queryForObject("select lot_id from station_visits where id=?", UUID.class, visitId);
-        jdbc.queryForObject("select id from lots where id=? for update", UUID.class, lotId);
+        String lotStatus=jdbc.queryForObject("select status from lots where id=? for update", String.class, lotId);
+        if(!"DISPATCHED".equals(lotStatus))throw new BusinessRuleException("LOT_NOT_DISPATCHED","The lot is no longer awaiting acceptance");
         List<VisitRow> visits = jdbc.query("""
                 select sv.lot_id,sv.station_id from station_visits sv
                 join lot_trolley_assignments lta on lta.lot_id=sv.lot_id and lta.released_at is null

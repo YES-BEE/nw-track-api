@@ -11,4 +11,11 @@ class LotJourneyTimingTest {
 
  @Test void transitContinuesThroughAcceptanceUntilArrival(){var result=LotJourneyService.timing(List.of(event("PRODUCTION_RELEASED",0),event("DISPATCHED",10),event("ACCEPTED",20),event("ARRIVED",40),event("PROCESS_STARTED",50)),start.plusSeconds(80),null,null);assertThat(result.categories().get("TRANSIT")).isEqualTo(30);assertThat(result.categories().get("TRANSPORT_RELATED")).isZero();assertThat(result.categories().get("ARRIVAL_WAITING")).isEqualTo(10);assertThat(result.unmeasuredSeconds()).isZero();assertThat(result.intervals().stream().mapToLong(LotJourneyService.Interval::seconds).sum()).isEqualTo(80);}
  @Test void dispatchedLotKeepsRunningTransitThroughTrolleyReplacement(){var result=LotJourneyService.timing(List.of(event("PRODUCTION_RELEASED",0),event("DISPATCHED",10),event("TROLLEY_LINKED",20)),start.plusSeconds(50),null,null);assertThat(result.categories().get("TRANSIT")).isEqualTo(40);assertThat(result.intervals().getLast().category()).isEqualTo("TRANSIT");assertThat(result.intervals().getLast().running()).isTrue();}
+ @Test void cancellationAndManualRemovalDoNotCountAsProcessingAfterResume(){
+  var events=List.of(event("PRODUCTION_RELEASED",0),event("PROCESS_STARTED",10),event("CANCELLED",20),event("MACHINE_RELEASED",30),event("REMOVAL_CONFIRMED",30),event("PRODUCTION_RESUMED",60),event("PROCESS_RESUMED",70),event("PROCESS_FINISHED",90));
+  var result=LotJourneyService.timing(events,start.plusSeconds(100),null,null);
+  assertThat(result.categories().get("PROCESSING")).isEqualTo(30);
+  assertThat(result.categories().get("SUSPENDED")).isEqualTo(40);
+  assertThat(result.intervals().stream().mapToLong(LotJourneyService.Interval::seconds).sum()).isEqualTo(100);
+ }
 }

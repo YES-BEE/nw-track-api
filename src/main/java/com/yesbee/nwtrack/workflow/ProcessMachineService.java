@@ -19,6 +19,7 @@ public class ProcessMachineService {
         String target=switch(action){case"start","resume"->"IN_PROGRESS";case"pause"->"PAUSED";case"block"->"BLOCKED";case"unblock"->"PENDING";case"skip"->"SKIPPED";case"complete"->"COMPLETED";default->throw new IllegalArgumentException(action);};
         access.assertCanExecute(actor,executionId);
         Map<String,Object> lot=lockLot(executionId);
+        if(Set.of("CANCELLED","COMPLETED").contains(lot.get("status")))throw new BusinessRuleException("LOT_NOT_ACTIVE","The lot is not active");
         if("start".equals(action)){
             if("STORAGE".equals(lot.get("current_location_type"))||"IN_STORAGE".equals(lot.get("status")))
                 throw new BusinessRuleException("STORAGE_RETRIEVAL_REQUIRED","Retrieve the Lot from storage before starting the Process");
@@ -41,6 +42,7 @@ public class ProcessMachineService {
     public void replaceMachine(UUID executionId,String oldUid,String newUid,String reason,UUID actor){
         access.assertCanExecute(actor,executionId);
         Map<String,Object> lot=lockLot(executionId);
+        if(Set.of("CANCELLED","COMPLETED").contains(lot.get("status")))throw new BusinessRuleException("LOT_NOT_ACTIVE","The lot is not active");
         UUID oldMachine=machine(oldUid),replacement=machine(newUid);
         verifyMachineProcess(replacement,execution(executionId).processId());
         Map<String,Object> usage=one("select pmu.id,m.station_id from process_machine_usage pmu join machines m on m.id=pmu.machine_id where pmu.process_execution_id=? and pmu.machine_id=? and pmu.completed_at is null for update",executionId,oldMachine);

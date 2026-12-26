@@ -180,3 +180,33 @@ Excel import requests. Copy the actual reviewed job ID and revision before confi
 Set `storageTagId` for the storage-tag request and `reportId` from a saved report response.
 Set `storageTagId` for the storage-tag request and `reportId` from a saved report response.
 Credentials and token placeholders remain manual; no live secrets were added.
+
+
+### Portal lot cancellation and resume (V29)
+
+Cancellation suspends unfinished steps and keeps occupied trolley, storage and machine allocations. No unloading task is created. Use the **Lot cancellation and resume** requests:
+
+1. Cancel the lot with a reason. Completed lots cannot be cancelled.
+2. Read `GET /lots/{id}/administration`. It returns permissions, allocated resources, remaining route and current lot/style versions.
+3. If garments are physically removed, confirm only those resource IDs through `POST /lots/{id}/confirm-removal`, with the current lot version and a reason. No scan is required. The lot stays cancelled.
+4. Production Manager (or existing NW/ADMIN_IT administrative override) verifies location, quantity and remaining route and calls `POST /lots/{id}/resume-production` with the current versions, confirmed quantity, `confirmed: true` and reason. Location is read-only in the Portal and is resolved again on the server; it is stored automatically with the held-resource snapshot in the resume audit. Do not replay a stale preview.
+
+Style Configurator can cancel only own styles/lots and confirm removal at Station 0. Process Manager can confirm removal only for the current assigned process and only with existing Portal/Lots access. PAD access alone grants none of these actions. Custom roles do not implicitly gain lifecycle administration.
+
+The same lot ID/number, completed work, original/current quantities and QC history are retained. Interrupted work resumes paused; device work requires a new Start/scan if its machine was removed. A changed remaining recipe is previewed and reconciled in occurrence order. Conflicting changes to completed work block resume. A retained trolley is the recorded location during transit; its destination is not treated as an arrival. If removal clears the recorded location, or the location allocation is missing, resume is blocked with `PHYSICAL_LOCATION_UNKNOWN`. A verified physical location must be recorded before it can resume; this endpoint cannot relocate garments. There is currently no location-correction control in the cancellation dialog. A changed in-transit route still requires physical removal first. Older cancellations made before snapshots existed cannot safely resume automatically.
+
+
+### Per-style process target durations (V30)
+
+Create, edit and revise a style using ordered `processes` entries: `{ "processId": "<uuid>", "targetDurationSeconds": 1200 }`. Duration is optional (`null` means no target), uses positive whole seconds up to 2147483647, and belongs to that occurrence. The Portal accepts minutes and converts to seconds. Repeated processes and different styles can use different targets.
+
+`GET /styles/{id}/derived-route` returns each occurrence's `targetDurationSeconds`. Style release, added lots, recipe revisions and reviewed production resume snapshot the appropriate target into `process_executions.planned_duration_seconds`. Active/completed execution targets are retained when only targets change; unstarted work in the selected revision scope receives the revised targets. Dashboard delay and delay exports use the execution snapshot.
+
+Legacy `processIds` remains accepted for compatibility, but do not send it together with `processes`. ID-only edits preserve saved occurrence targets. The process master duration field remains a legacy API field; the Portal no longer captures it. Migration V30 copies existing process defaults into existing style steps and leaves existing execution targets untouched.
+
+
+Cancelled lots can be viewed read-only in PAD. Process Manager lists support `status=CANCELLED` and return the current `cancellationReason`, including current assigned work with no original notification delivery. Visibility requires an on-shift assignment at the current dispatched/received visit; unvisited future stations and Station 0 preparation are excluded. Preparation users can list their own style's cancelled lots with `GET /styles/{id}/lots?status=CANCELLED`. Viewing does not release resources or grant PAD cancellation/resume/removal actions.
+
+### PAD paused process filter
+
+`GET /notifications?processStatus=PAUSED` filters the current visit to paused processes assigned to the requesting manager. Combine with lot `status`, `search`, `page` and `size`; the filter runs before totals and pagination. Cancelled lots and paused work at other or future visits are excluded. Reactivated lots can be `AT_STATION` with a `PAUSED` process, so PAD queries AT_STATION, IN_PROCESS, IN_STORAGE and AT_QC. Omitting processStatus preserves existing behavior. No database migration is required.

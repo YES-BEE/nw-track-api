@@ -12,9 +12,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class ProductionService {
-    private final JdbcTemplate jdbc; private final RouteDerivationService routes;
+    private final JdbcTemplate jdbc; private final RouteDerivationService routes;private final LotLifecycleService lifecycle;
     private final ObjectMapper json=new ObjectMapper();private final LotAllocationService allocations=new LotAllocationService();
-    public ProductionService(JdbcTemplate jdbc,RouteDerivationService routes){this.jdbc=jdbc;this.routes=routes;}
+    public ProductionService(JdbcTemplate jdbc,RouteDerivationService routes,LotLifecycleService lifecycle){this.jdbc=jdbc;this.routes=routes;this.lifecycle=lifecycle;}
 
     @Transactional public UUID createStyle(String number,String description,UUID actor){UUID id=UUID.randomUUID();jdbc.update("insert into styles(id,style_number,description,status,created_by) values (?,?,?,'DRAFT',?)",id,number.trim(),description,actor);reserveLotPrefix(id,number);return id;}
     @Transactional public UUID createConfiguredStyle(String number,String description,UUID actor,List<UUID> processes){
@@ -29,7 +29,7 @@ public class ProductionService {
         jdbc.update("update styles set lot_count=?,lot_quantity=? where id=?",lotCount==null?0:lotCount,quantity,id);
         return id;
     }
-    @Transactional public void setProcesses(UUID styleId,List<UUID> processIds){String status=jdbc.queryForObject("select status from styles where id=? for update",String.class,styleId);if(!"DRAFT".equals(status))throw new BusinessRuleException("STYLE_IMMUTABLE","Processes cannot change after Style release");jdbc.update("delete from style_processes where style_id=?",styleId);int sequence=1;for(UUID processId:processIds)jdbc.update("insert into style_processes(id,style_id,process_id,sequence_no) values (?,?,?,?)",UUID.randomUUID(),styleId,processId,sequence++);}
+    @Transactional public void setProcesses(UUID styleId,List<UUID> processIds){String status=jdbc.queryForObject("select status from styles where id=? for update",String.class,styleId);if(!"DRAFT".equals(status))throw new BusinessRuleException("STYLE_IMMUTABLE","Processes cannot change after Style release");StyleProcessStep.replace(jdbc,styleId,processIds);}
     @Transactional public void updateDraft(UUID styleId,String description,List<UUID> processIds,int lotCount,Integer quantity){
         String status=jdbc.queryForObject("select status from styles where id=? for update",String.class,styleId);
         if(!"DRAFT".equals(status))throw new BusinessRuleException("STYLE_IMMUTABLE","Only DRAFT styles can be edited");
@@ -38,6 +38,7 @@ public class ProductionService {
         setProcesses(styleId,processIds);
         derive(styleId);
     }
+    @Transactional public void setStepDurations(UUID style,List<StyleProcessStep> steps){StyleProcessStep.apply(jdbc,style,steps);}
     public List<RouteDerivationService.RouteEntry> derive(UUID styleId){return routes.derive(selected(styleId));}
 
     @Transactional public void release(UUID styleId){release(styleId,null);}
@@ -51,7 +52,7 @@ public class ProductionService {
     }
 
     @Transactional public UUID createLot(UUID styleId,Integer quantity,UUID actor){return createLotDecimal(styleId,quantity==null?null:BigDecimal.valueOf(quantity),actor,null);}
-    @Transactional public UUID createLotDecimal(UUID styleId,BigDecimal quantity,UUID actor,UUID group){String status=jdbc.queryForObject("select status from styles where id=? for update",String.class,styleId);if("DRAFT".equals(status))throw new BusinessRuleException("STYLE_NOT_RELEASED","Release the Style before creating production Lots");String unit=jdbc.queryForObject("select quantity_unit from styles where id=?",String.class,styleId);if(quantity!=null)LotAllocationService.quantity(quantity,unit,false);LotNumber number=nextLotNumber(styleId);UUID lotId=UUID.randomUUID();jdbc.update("insert into lots(id,style_id,lot_number,quantity,status,current_route_sequence,created_by,lot_sequence) values (?,?,?,?,'READY',1,?,?)",lotId,styleId,number.value(),quantity,actor,number.sequence());List<RouteRow> route=jdbc.query("select sre.id,sre.station_id,sre.sequence_no from style_route_entries sre where sre.style_id=? order by sre.sequence_no",(rs,n)->new RouteRow((UUID)rs.getObject(1),(UUID)rs.getObject(2),rs.getInt(3)),styleId);for(RouteRow r:route){UUID lotRouteId=UUID.randomUUID(),visitId=UUID.randomUUID();jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no,status) values (?,?,?,?,'EXPECTED')",lotRouteId,lotId,r.stationId(),r.sequence());jdbc.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'EXPECTED')",visitId,lotId,lotRouteId,r.stationId());List<ProcessRow> processes=jdbc.query("select sp.process_id,srp.sequence_no from style_route_processes srp join style_processes sp on sp.id=srp.style_process_id where srp.route_entry_id=? order by srp.sequence_no",(rs,n)->new ProcessRow((UUID)rs.getObject(1),rs.getInt(2)),r.styleRouteId());for(ProcessRow p:processes)jdbc.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status) values (?,?,?,?,'PENDING')",UUID.randomUUID(),visitId,p.processId(),p.sequence());}jdbc.update("update lots set quantity_unit=?,group_id=? where id=?",unit,group,lotId);jdbc.update("insert into lot_journey_events(lot_id,event_type,actor_id,detail) values (?,'PRODUCTION_RELEASED',?,jsonb_build_object('quantity',?::numeric,'unit',?::text))",lotId,actor,quantity,unit);jdbc.update("update styles set status='IN_PRODUCTION',version=version+1 where id=?",styleId);return lotId;}
+    @Transactional public UUID createLotDecimal(UUID styleId,BigDecimal quantity,UUID actor,UUID group){String status=jdbc.queryForObject("select status from styles where id=? for update",String.class,styleId);if("DRAFT".equals(status))throw new BusinessRuleException("STYLE_NOT_RELEASED","Release the Style before creating production Lots");String unit=jdbc.queryForObject("select quantity_unit from styles where id=?",String.class,styleId);if(quantity!=null)LotAllocationService.quantity(quantity,unit,false);LotNumber number=nextLotNumber(styleId);UUID lotId=UUID.randomUUID();jdbc.update("insert into lots(id,style_id,lot_number,quantity,status,current_route_sequence,created_by,lot_sequence) values (?,?,?,?,'READY',1,?,?)",lotId,styleId,number.value(),quantity,actor,number.sequence());List<RouteRow> route=jdbc.query("select sre.id,sre.station_id,sre.sequence_no from style_route_entries sre where sre.style_id=? order by sre.sequence_no",(rs,n)->new RouteRow((UUID)rs.getObject(1),(UUID)rs.getObject(2),rs.getInt(3)),styleId);for(RouteRow r:route){UUID lotRouteId=UUID.randomUUID(),visitId=UUID.randomUUID();jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no,status) values (?,?,?,?,'EXPECTED')",lotRouteId,lotId,r.stationId(),r.sequence());jdbc.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'EXPECTED')",visitId,lotId,lotRouteId,r.stationId());List<ProcessRow> processes=jdbc.query("select sp.process_id,srp.sequence_no,sp.sequence_no,sp.target_duration_seconds from style_route_processes srp join style_processes sp on sp.id=srp.style_process_id where srp.route_entry_id=? order by srp.sequence_no",(rs,n)->new ProcessRow((UUID)rs.getObject(1),rs.getInt(2),rs.getInt(3),rs.getObject(4,Integer.class)),r.styleRouteId());for(ProcessRow p:processes)jdbc.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status,style_process_sequence,planned_duration_seconds) values (?,?,?,?,'PENDING',?,?)",UUID.randomUUID(),visitId,p.processId(),p.sequence(),p.styleSequence(),p.targetDurationSeconds());}jdbc.update("update lots set quantity_unit=?,group_id=? where id=?",unit,group,lotId);jdbc.update("insert into lot_journey_events(lot_id,event_type,actor_id,detail) values (?,'PRODUCTION_RELEASED',?,jsonb_build_object('quantity',?::numeric,'unit',?::text))",lotId,actor,quantity,unit);jdbc.update("update styles set status='IN_PRODUCTION',version=version+1 where id=?",styleId);return lotId;}
 
     @Transactional public List<UUID> createLots(UUID styleId,int count,Integer quantity,UUID actor){return createLotsDecimal(styleId,count,quantity==null?null:BigDecimal.valueOf(quantity),actor);}
     @Transactional public List<UUID> createLotsDecimal(UUID styleId,int count,BigDecimal quantity,UUID actor){
@@ -96,22 +97,7 @@ public class ProductionService {
         jdbc.update("insert into lot_quantity_changes(lot_id,old_quantity,new_quantity,actor_id,reason) values (?,?,?,?,?)",lotId,previous,quantity,actor,reason.trim());
         jdbc.update("insert into audit_log(actor_id,action,object_type,object_id,outcome,reason,detail) values (?,'UPDATE_QUANTITY','LOT',?,'SUCCESS',?,jsonb_build_object('oldQuantity',?::numeric,'newQuantity',?::numeric))",actor,lotId,reason.trim(),previous,quantity);
     }
-    @Transactional public void cancelLot(UUID lotId,String reason,UUID actor){
-        String status=jdbc.queryForObject("select status from lots where id=? for update",String.class,lotId);
-        if("COMPLETED".equals(status))throw new BusinessRuleException("COMPLETED_LOT_IMMUTABLE","A completed Lot cannot be cancelled");
-        if("CANCELLED".equals(status))return;
-        var assignments=jdbc.queryForList("select id,trolley_id from lot_trolley_assignments where lot_id=? and released_at is null for update",lotId);
-        for(var assignment:assignments){
-            UUID trolley=(UUID)assignment.get("trolley_id");
-            jdbc.queryForObject("select id from trolleys where id=? for update",UUID.class,trolley);
-            jdbc.update("update lot_trolley_assignments set released_at=now(),released_by=? where id=?",actor,assignment.get("id"));
-            jdbc.update("update trolleys set status=case when active then 'AVAILABLE' else 'INACTIVE' end,version=version+1 where id=?",trolley);
-        }
-        jdbc.update("update storage_occupancies set retrieved_at=now(),retrieved_by=? where lot_id=? and retrieved_at is null",actor,lotId);
-        jdbc.update("update lots set status='CANCELLED',current_location_type='CANCELLED',current_location_id=null,cancelled_at=now(),cancellation_reason=?,version=version+1 where id=?",reason,lotId);
-        jdbc.update("insert into lot_location_events(lot_id,location_type,actor_id,detail) values (?,'CANCELLED',?,jsonb_build_object('reason',?::text))",lotId,actor,reason);
-        jdbc.update("insert into audit_log(actor_id,action,object_type,object_id,outcome,reason) values (?,'CANCEL','LOT',?,'SUCCESS',?)",actor,lotId,reason);
-    }
+    @Transactional public void cancelLot(UUID lotId,String reason,UUID actor){lifecycle.cancel(lotId,reason,actor);}
 
     // The locked style serializes sequence allocation; reservations roll back on failure.
     private LotNumber nextLotNumber(UUID styleId){
@@ -129,6 +115,6 @@ public class ProductionService {
         return prefix;
     }
     private record LotNumber(String value,long sequence){}
-    private List<RouteDerivationService.SelectedProcess> selected(UUID styleId){return jdbc.query("select p.id,p.code,sp.sequence_no,p.station_id,s.code from style_processes sp join processes p on p.id=sp.process_id join stations s on s.id=p.station_id where sp.style_id=? and p.active and s.active order by sp.sequence_no",(rs,n)->new RouteDerivationService.SelectedProcess((UUID)rs.getObject(1),rs.getString(2),rs.getInt(3),(UUID)rs.getObject(4),rs.getString(5)),styleId);}
-    private record RouteRow(UUID styleRouteId,UUID stationId,int sequence){} private record ProcessRow(UUID processId,int sequence){}
+    private List<RouteDerivationService.SelectedProcess> selected(UUID styleId){return jdbc.query("select p.id,p.code,sp.sequence_no,p.station_id,s.code,sp.target_duration_seconds from style_processes sp join processes p on p.id=sp.process_id join stations s on s.id=p.station_id where sp.style_id=? and p.active and s.active order by sp.sequence_no",(rs,n)->new RouteDerivationService.SelectedProcess((UUID)rs.getObject(1),rs.getString(2),rs.getInt(3),(UUID)rs.getObject(4),rs.getString(5),rs.getObject(6,Integer.class)),styleId);}
+    private record RouteRow(UUID styleRouteId,UUID stationId,int sequence){} private record ProcessRow(UUID processId,int sequence,int styleSequence,Integer targetDurationSeconds){}
 }

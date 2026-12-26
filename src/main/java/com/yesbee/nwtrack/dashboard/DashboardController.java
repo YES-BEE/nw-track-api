@@ -35,7 +35,7 @@ public class DashboardController {
         result.put("refreshIntervalSeconds",5);
         var styleCounts=counts("select status,count(*) count from styles where id in(select l.style_id from lots l where "+access.analyticsLotPredicate("l.id")+") group by status order by status");
         var lotCounts=counts("select status,count(*) count from lots l where "+access.analyticsLotPredicate("l.id")+" group by status order by status");
-        long stored=jdbc.queryForObject("select count(distinct lot_id) from storage_occupancies where retrieved_at is null and "+access.analyticsStationPredicate("station_id")+" and "+access.analyticsLotPredicate("lot_id"),Long.class);
+        long stored=jdbc.queryForObject("select count(distinct lot_id) from storage_occupancies where retrieved_at is null and exists(select 1 from lots held_l where held_l.id=storage_occupancies.lot_id and held_l.status<>'CANCELLED') and "+access.analyticsStationPredicate("station_id")+" and "+access.analyticsLotPredicate("lot_id"),Long.class);
         long available=jdbc.queryForObject("select count(*) from trolleys t where active and not exists(select 1 from lot_trolley_assignments a where a.trolley_id=t.id and a.released_at is null)",Long.class);
         String stationSql=stationSql();
         var workload=jdbc.queryForMap("select coalesce(sum(wip),0)::bigint total,coalesce(max(wip),0)::bigint highest from ("+stationSql+") station_counts");
@@ -47,7 +47,7 @@ public class DashboardController {
         metrics.put("completedLots",completed);
         metrics.put("stylesWithLots",styleCounts.stream().mapToLong(row->((Number)row.get("count")).longValue()).sum());
         metrics.put("storedLots",stored);metrics.put("availableTrolleys",available);
-        metrics.put("completedSharePercent",total==0?BigDecimal.ZERO:BigDecimal.valueOf(completed).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total),2,RoundingMode.HALF_UP));
+        metrics.put("completedSharePercent",total==cancelled?BigDecimal.ZERO:BigDecimal.valueOf(completed).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total-cancelled),2,RoundingMode.HALF_UP));
         metrics.put("inTransitLots",count(lotCounts,"DISPATCHED"));metrics.put("readyToStartLots",count(lotCounts,"READY"));
         metrics.put("totalStationLotVisits",workload.get("total"));metrics.put("highestStationWorkloadCount",workload.get("highest"));
         metrics.put("highestStationWorkload",highest.isEmpty()?null:highest.getFirst());
