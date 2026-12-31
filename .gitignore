@@ -8,6 +8,7 @@ target/
 *.iml
 *.log
 data/
+style-files/
 backups/
 certs/
 *.jks

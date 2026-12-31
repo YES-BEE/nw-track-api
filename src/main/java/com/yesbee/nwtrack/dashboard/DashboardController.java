@@ -1,5 +1,7 @@
 package com.yesbee.nwtrack.dashboard;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,9 +24,10 @@ public class DashboardController {
     private final JdbcTemplate jdbc;
     private final AccessPolicy access;
     private final ZoneId factoryZone;
-    public DashboardController(JdbcTemplate jdbc,AccessPolicy access,
+    private final ObjectMapper json;
+    public DashboardController(JdbcTemplate jdbc,AccessPolicy access,ObjectMapper json,
             @Value("${nwtrack.factory-timezone:Asia/Kolkata}") String factoryTimezone){
-        this.jdbc=jdbc;this.access=access;this.factoryZone=ZoneId.of(factoryTimezone);
+        this.jdbc=jdbc;this.access=access;this.json=json;this.factoryZone=ZoneId.of(factoryTimezone);
     }
 
     @GetMapping("/dashboard")
@@ -49,6 +52,7 @@ public class DashboardController {
         metrics.put("storedLots",stored);metrics.put("availableTrolleys",available);
         metrics.put("completedSharePercent",total==0?BigDecimal.ZERO:BigDecimal.valueOf(completed).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total),2,RoundingMode.HALF_UP));
         metrics.put("inTransitLots",count(lotCounts,"DISPATCHED"));metrics.put("readyToStartLots",count(lotCounts,"READY"));
+        metrics.put("waitingLots",count(lotCounts,"WAITING"));
         metrics.put("totalStationLotVisits",workload.get("total"));metrics.put("highestStationWorkloadCount",workload.get("highest"));
         metrics.put("highestStationWorkload",highest.isEmpty()?null:highest.getFirst());
         result.put("metrics",metrics);result.put("styles",styleCounts);result.put("lots",lotCounts);
@@ -118,6 +122,55 @@ public class DashboardController {
         return Pages.query(jdbc,filters.options(),sql,args.toArray());
     }
     @GetMapping("/stations/{id}/work-in-progress") public ApiPage<Map<String,Object>> station(@PathVariable UUID id){return Pages.query(jdbc,LOT_VIEW+" join station_visits sv2 on sv2.lot_id=l.id where sv2.station_id=? and sv2.status in ('DISPATCHED','RECEIVED','ACTIVE','READY_FOR_DISPATCH') and "+access.lotPredicate("l.id")+" and l.status not in ('COMPLETED','CANCELLED') order by l.created_at,l.id",id);}
+    @GetMapping("/stations/{id}/history")
+    public ApiPage<Map<String,Object>> stationHistory(@PathVariable UUID id){
+        access.analyticsStation(id);
+        ApiPage<Map<String,Object>> page=Pages.query(jdbc,"""
+            select sv.id visit_id,l.id lot_id,l.lot_number,l.quantity,l.status lot_status,
+              s.style_number,l.created_at,l.completed_at,l.cancelled_at,
+              greatest(0,extract(epoch from coalesce(l.completed_at,l.cancelled_at,now())-l.created_at)::bigint) total_duration_seconds,
+              l.waiting_started_at,
+              l.waiting_duration_seconds+case when l.waiting_started_at is not null then greatest(0,extract(epoch from now()-l.waiting_started_at)::bigint) else 0 end waiting_duration_seconds,
+              sv.status visit_status,sv.dispatched_at,sv.received_at,sv.completed_at,
+              sv.received_by,(select u.display_name from users u where u.id=sv.received_by) received_by_name,
+              coalesce((
+                select jsonb_agg(jsonb_build_object(
+                  'executionId',pe.id,'processId',pe.process_id,'processName',p.name,
+                  'sequence',pe.sequence_no,'status',pe.status,'startedAt',pe.started_at,
+                  'completedAt',pe.completed_at,'operatorId',pe.operator_id,
+                  'operatorName',(select u.display_name from users u where u.id=pe.operator_id),
+                  'reason',pe.reason,
+                  'events',coalesce((
+                    select jsonb_agg(jsonb_build_object(
+                      'fromStatus',pse.from_status,'toStatus',pse.to_status,
+                      'actorId',pse.actor_id,
+                      'actorName',(select u.display_name from users u where u.id=pse.actor_id),
+                      'reason',pse.reason,'occurredAt',pse.occurred_at
+                    ) order by pse.occurred_at,pse.id)
+                    from process_state_events pse where pse.process_execution_id=pe.id
+                  ),'[]'::jsonb)
+                ) order by pe.sequence_no)
+                from process_executions pe join processes p on p.id=pe.process_id
+                where pe.station_visit_id=sv.id
+              ),'[]'::jsonb) processes
+            from station_visits sv
+            join lots l on l.id=sv.lot_id
+            join styles s on s.id=l.style_id
+            where sv.station_id=? and %s
+            order by coalesce(sv.dispatched_at,sv.received_at,l.created_at) desc,sv.id
+            """.formatted(access.analyticsLotPredicate("l.id")),id);
+        for(Map<String,Object> item:page.items()){
+            Object processes=item.get("processes");
+            if(processes!=null&&!(processes instanceof List<?>)){
+                try {
+                    item.put("processes",json.readValue(processes.toString(),Object.class));
+                } catch(JsonProcessingException e) {
+                    throw new IllegalStateException("Unable to decode station process history",e);
+                }
+            }
+        }
+        return page;
+    }
     @GetMapping("/displays/factory-summary")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> factoryDisplay(){return summary();}
@@ -151,6 +204,9 @@ public class DashboardController {
     private static final String LOT_VIEW="""
         select l.id,l.lot_number,l.quantity,l.status,l.current_route_sequence,l.current_location_type,l.current_location_id,l.created_at,l.completed_at,
          s.id style_id,s.style_number,
+         greatest(0,extract(epoch from coalesce(l.completed_at,l.cancelled_at,now())-l.created_at)::bigint) total_duration_seconds,
+         l.waiting_started_at,
+         l.waiting_duration_seconds+case when l.waiting_started_at is not null then greatest(0,extract(epoch from now()-l.waiting_started_at)::bigint) else 0 end waiting_duration_seconds,
          case when l.status='COMPLETED' then 100.00 else coalesce(round(100.0*pr.completed_processes/nullif(pr.total_processes,0),2),0) end progress_percent,
          pr.completed_processes,pr.total_processes,
          (select sv.station_id from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=l.id and lr.sequence_no=l.current_route_sequence) current_station_id,

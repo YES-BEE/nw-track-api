@@ -46,8 +46,10 @@ services:
       LOG_MAX_FILE_SIZE: ${LOG_MAX_FILE_SIZE:-20MB}
       LOG_HISTORY_DAYS: ${LOG_HISTORY_DAYS:-30}
       LOG_TOTAL_SIZE_CAP: ${LOG_TOTAL_SIZE_CAP:-2GB}
+      STYLE_FILES_DIRECTORY: /var/lib/nwtrack/style-files
     volumes:
       - ./logs/api:/var/log/nwtrack
+      - nwtrack-style-files:/var/lib/nwtrack/style-files
     expose: ["8080"]
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/actuator/health | grep -q UP"]
@@ -122,6 +124,7 @@ services:
 
 volumes:
   nwtrack-db:
+  nwtrack-style-files:
 
 networks:
   backend:

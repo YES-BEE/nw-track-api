@@ -9,7 +9,7 @@ import java.util.Set;
 /** Exact, case-sensitive lot statuses shared by collection endpoints. */
 public final class LotStatusFilter {
     private static final Set<String> SUPPORTED = Set.of(
-            "READY", "DISPATCHED", "AT_STATION", "IN_PROCESS", "IN_STORAGE",
+            "READY", "DISPATCHED", "AT_STATION", "WAITING", "IN_PROCESS", "IN_STORAGE",
             "AT_QC", "READY_FOR_DISPATCH", "COMPLETED", "CANCELLED");
 
     private final List<String> values;

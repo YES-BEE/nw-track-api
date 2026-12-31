@@ -10,18 +10,25 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.*;
+import java.nio.charset.StandardCharsets;
 import com.yesbee.nwtrack.shared.ApiPage;
 import com.yesbee.nwtrack.shared.Pages;
 import com.yesbee.nwtrack.shared.LotStatusFilter;
 import org.springframework.util.MultiValueMap;
 import com.yesbee.nwtrack.auth.AccessPolicy;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 
 @RestController @RequestMapping("/api/v1") @Tag(name="Styles and Lots")
 public class ProductionController {
-    private final LotTrolleyService trolleyMappings;private final ProductionService service;private final JdbcTemplate jdbc;private final ActorResolver actors;private final StyleRevisionService revisions;private final AccessPolicy access;
-    public ProductionController(LotTrolleyService trolleyMappings,ProductionService service,JdbcTemplate jdbc,ActorResolver actors,StyleRevisionService revisions,AccessPolicy access){this.trolleyMappings=trolleyMappings;this.service=service;this.jdbc=jdbc;this.actors=actors;this.revisions=revisions;this.access=access;}
+    private final LotTrolleyService trolleyMappings;private final ProductionService service;private final JdbcTemplate jdbc;private final ActorResolver actors;private final StyleRevisionService revisions;private final AccessPolicy access;private final StyleFileService styleFiles;
+    public ProductionController(LotTrolleyService trolleyMappings,ProductionService service,JdbcTemplate jdbc,ActorResolver actors,StyleRevisionService revisions,AccessPolicy access,StyleFileService styleFiles){this.trolleyMappings=trolleyMappings;this.service=service;this.jdbc=jdbc;this.actors=actors;this.revisions=revisions;this.access=access;this.styleFiles=styleFiles;}
     @PostMapping("/styles") @PreAuthorize("isAuthenticated()") public Map<String,Object> createStyle(@Valid @RequestBody StyleCommand r,@AuthenticationPrincipal Jwt jwt){
         if(access.ownStylesOnly()&&(r.processIds()==null||r.processIds().isEmpty()))throw new IllegalArgumentException("New Style requires processIds in the create request");
         validateProcesses(r.processIds());return style(service.createConfiguredStyle(r.styleNumber(),r.description(),actors.id(jwt),r.processIds(),r.lotCount(),r.quantity()));
@@ -33,6 +40,28 @@ public class ProductionController {
          coalesce((select sum(l.quantity) from lots l where l.style_id=s.id),0)::bigint total_quantity
         from styles s where s.id=?
         """,id);}
+    @PostMapping(value="/styles/{id}/files",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public Map<String,Object> uploadStyleFile(@PathVariable UUID id,@RequestPart("file") MultipartFile file,
+                                               @AuthenticationPrincipal Jwt jwt){
+        access.style(id);
+        return styleFiles.upload(id,file,actors.id(jwt));
+    }
+    @GetMapping("/styles/{id}/files")
+    public List<Map<String,Object>> styleFiles(@PathVariable UUID id){
+        access.style(id);
+        return styleFiles.list(id);
+    }
+    @GetMapping("/styles/{id}/files/{fileId}")
+    public ResponseEntity<Resource> downloadStyleFile(@PathVariable UUID id,@PathVariable UUID fileId){
+        access.style(id);
+        StyleFileService.Download file=styleFiles.download(id,fileId);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.contentType()))
+                .contentLength(file.size())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(file.filename(), StandardCharsets.UTF_8).build().toString())
+                .body(file.resource());
+    }
     @PutMapping("/styles/{id}") @PreAuthorize("isAuthenticated()")
     public Map<String,Object> updateDraft(@PathVariable UUID id,@Valid @RequestBody DraftStyleCommand r){
         validateProcesses(r.processIds());
@@ -68,7 +97,7 @@ public class ProductionController {
     @DeleteMapping("/lots/{id}/trolley") public Map<String,Object> unassignTrolley(@PathVariable UUID id,@AuthenticationPrincipal Jwt jwt){trolleyMappings.unassign(id,actors.id(jwt));return lot(id);}
     public record TrolleyMapping(@NotNull UUID trolleyId){}
     public record LotUpdate(@NotNull @Positive Integer quantity,@NotBlank @Size(max=500) String reason){}
-    private static final String LOT_SELECT="select l.id,l.style_id,s.style_number,l.lot_number,l.quantity,l.status,l.current_route_sequence,l.current_location_type,l.current_location_id,(select sl.code from storage_locations sl where l.current_location_type='STORAGE' and sl.id=l.current_location_id) storage_unit_code,l.created_at,l.completed_at,l.version,(select a.trolley_id from lot_trolley_assignments a where a.lot_id=l.id and a.released_at is null) trolley_id,(select t.code from lot_trolley_assignments a join trolleys t on t.id=a.trolley_id where a.lot_id=l.id and a.released_at is null) trolley_code from lots l join styles s on s.id=l.style_id";
+    private static final String LOT_SELECT="select l.id,l.style_id,s.style_number,l.lot_number,l.quantity,l.status,l.current_route_sequence,l.current_location_type,l.current_location_id,(select sl.code from storage_locations sl where l.current_location_type='STORAGE' and sl.id=l.current_location_id) storage_unit_code,l.created_at,l.completed_at,greatest(0,extract(epoch from coalesce(l.completed_at,l.cancelled_at,now())-l.created_at)::bigint) total_duration_seconds,l.waiting_started_at,l.waiting_duration_seconds+case when l.waiting_started_at is not null then greatest(0,extract(epoch from now()-l.waiting_started_at)::bigint) else 0 end waiting_duration_seconds,l.version,(select a.trolley_id from lot_trolley_assignments a where a.lot_id=l.id and a.released_at is null) trolley_id,(select t.code from lot_trolley_assignments a join trolleys t on t.id=a.trolley_id where a.lot_id=l.id and a.released_at is null) trolley_code from lots l join styles s on s.id=l.style_id";
     private void validateProcesses(List<UUID> ids){
         if(ids==null)return;
         if(ids.contains(null)||new HashSet<>(ids).size()!=ids.size())throw new IllegalArgumentException("Process IDs must be unique and non-null");

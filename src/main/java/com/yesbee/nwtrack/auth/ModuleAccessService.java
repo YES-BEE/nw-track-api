@@ -29,13 +29,14 @@ public class ModuleAccessService {
             boolean assets=method.equals("GET")&&(path.matches("/api/v1/(?:trolleys|stations|processes|machines|storage-units|storage-locations)(?:/[^/]+)?"));
             if(tags||(assets&&!path.equals("/api/v1/trolleys/available"))){requireAny("tags");return;}
             boolean styles=method.equals("GET")&&(path.equals("/api/v1/styles")||path.matches("/api/v1/styles/[^/]+(?:/lots)?"));
+            boolean styleFiles=Set.of("GET","POST").contains(method)&&styleFilePath(path);
             boolean lots=method.equals("GET")&&(path.equals("/api/v1/lots")||path.matches("/api/v1/lots/[^/]+"));
             boolean mapping=(Set.of("PUT","DELETE").contains(method)&&path.matches("/api/v1/lots/[^/]+/trolley"))
                 ||(method.equals("POST")&&path.matches("/api/v1/lots/[^/]+/trolley-link"));
             boolean scan=method.equals("POST")&&path.equals("/api/v1/nfc/resolve");
             boolean available=method.equals("GET")&&path.equals("/api/v1/trolleys/available");
             if(scan){requireAny("lots","tags");return;}
-            if(styles||lots||mapping||available){requireAny("lots");return;}
+            if(styles||lots||mapping||available||styleFiles){requireAny("lots");return;}
             if(Set.of("/api/v1/auth/me","/api/v1/auth/change-password","/api/v1/auth/logout","/api/v1/auth/refresh-tokens","/api/v1/auth/sessions","/api/v1/notifications").contains(path)
                 ||path.matches("/api/v1/auth/sessions/[^/]+"))return;
             throw new AccessDeniedException("This endpoint is outside the Style Configurator PAD workflow");
@@ -51,6 +52,7 @@ public class ModuleAccessService {
         if(path.startsWith("/api/v1/styles")&&access.ownStylesOnly()
             &&!(method.equals("POST")&&path.equals("/api/v1/styles"))
             &&!(method.equals("PUT")&&path.matches("/api/v1/styles/[^/]+"))
+            &&!(Set.of("GET","POST").contains(method)&&styleFilePath(path))
             &&!(method.equals("GET")&&(path.equals("/api/v1/styles")||path.matches("/api/v1/styles/[^/]+(/derived-route)?"))))
             throw new AccessDeniedException("New Style grants create and view own styles only");
         if(!"PC".equals(access.clientType())){access.require(ApiAccessConfiguration.permission(path,method));return;}
@@ -63,6 +65,9 @@ public class ModuleAccessService {
         if(path.equals("/api/v1/trolleys/available")&&method.equals("GET")){requireAny("trolleys","lots");return;}
         if(path.startsWith("/api/v1/trolleys")){requireAny("trolleys");return;}
         if(path.startsWith("/api/v1/dashboard")||path.startsWith("/api/v1/displays")){requireAny("dashboard");return;}
+        if(method.equals("GET")&&path.matches("/api/v1/stations/[^/]+/(?:history|work-in-progress)")){
+            requireAny("process","dashboard","reports","storage");return;
+        }
         if(path.startsWith("/api/v1/reports")||path.endsWith("/progress")){requireAny("reports");return;}
         if(path.startsWith("/api/v1/nfc-tags")||path.startsWith("/api/v1/nfc-assignments")){requireAny("tags");return;}
         if(path.startsWith("/api/v1/processes")||path.startsWith("/api/v1/machines")){requireAny("process");return;}
@@ -76,6 +81,7 @@ public class ModuleAccessService {
                 requireAny("newstyle");
                 if(!(method.equals("POST")&&path.equals("/api/v1/styles"))
                     &&!(method.equals("PUT")&&path.matches("/api/v1/styles/[^/]+"))
+                    &&!(Set.of("GET","POST").contains(method)&&styleFilePath(path))
                     &&!(method.equals("GET")&&(path.equals("/api/v1/styles")||path.matches("/api/v1/styles/[^/]+(/derived-route)?"))))
                     throw new AccessDeniedException("New Style grants create and view own styles only");
             }else requireAny("styles");
@@ -89,5 +95,8 @@ public class ModuleAccessService {
     public static boolean lotManagementPath(String path){
         return path.matches("/api/v1/lots(?:/[^/]+(?:/(?:timeline|cancel|trolley))?)?")
             ||path.matches("/api/v1/styles/[^/]+/lots");
+    }
+    private static boolean styleFilePath(String path){
+        return path.matches("/api/v1/styles/[^/]+/files(?:/[^/]+)?");
     }
 }

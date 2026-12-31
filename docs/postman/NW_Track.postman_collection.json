@@ -1,7 +1,7 @@
 {
     "info":  {
                  "name":  "NW Track - Manual API requests",
-                 "description":  "166 normal requests in 25 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
+                 "description":  "170 normal requests in 26 folders. Collections return {items,page,size,totalElements}; use search/page/size. All roles use the configured credential policy; PIN is the default. Read GET /auth/credential-policy without authorization before adapting credential forms. Initial/reset PINs must be changed before access and never expire. After change-password copy authentication.accessToken before issuing a new refresh token. See ../API_COLLECTIONS_AND_ACCOUNT_EXPIRY.md. No scripts. v21 supports independent module grants, custom roles, custom module placeholders and STYLE_CONFIGURATOR create/view-own. Use modules from login or auth/me for the sidebar. Copy returned roleCode, moduleKey, tokens and UUIDs manually. See ../ROLE_MODULES_V21.md and ../UI_V21_API_INTEGRATION.md.",
                  "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
              },
     "auth":  {
@@ -5135,6 +5135,69 @@
             }
         }
     ]
-}
+},
+
+                 {
+                     "name": "22 UI integration changes",
+                     "item": [
+                         {
+                             "name": "Upload a style attachment",
+                             "request": {
+                                 "method": "POST",
+                                 "header": [],
+                                 "url": {
+                                     "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/files",
+                                     "host": ["{{baseUrl}}"],
+                                     "path": ["api", "v1", "styles", "{{styleId}}", "files"]
+                                 },
+                                 "body": {
+                                     "mode": "formdata",
+                                     "formdata": [{"key": "file", "type": "file", "src": ""}]
+                                 },
+                                 "description": "Choose a PDF, DOC/DOCX, or JPG/JPEG/PNG/GIF/WEBP/BMP file (maximum 5 MiB). Select a local file for the file form field."
+                             }
+                         },
+                         {
+                             "name": "List style attachments",
+                             "request": {
+                                 "method": "GET",
+                                 "header": [{"key": "Accept", "value": "application/json"}],
+                                 "url": {
+                                     "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/files",
+                                     "host": ["{{baseUrl}}"],
+                                     "path": ["api", "v1", "styles", "{{styleId}}", "files"]
+                                 },
+                                 "description": "Returns metadata for files attached to the style. Requires access to the style."
+                             }
+                         },
+                         {
+                             "name": "Download a style attachment",
+                             "request": {
+                                 "method": "GET",
+                                 "header": [],
+                                 "url": {
+                                     "raw": "{{baseUrl}}/api/v1/styles/{{styleId}}/files/{{fileId}}",
+                                     "host": ["{{baseUrl}}"],
+                                     "path": ["api", "v1", "styles", "{{styleId}}", "files", "{{fileId}}"]
+                                 },
+                                 "description": "Returns the attachment bytes with Content-Disposition. Requires access to the style."
+                             }
+                         },
+                         {
+                             "name": "Read station history across shifts",
+                             "request": {
+                                 "method": "GET",
+                                 "header": [{"key": "Accept", "value": "application/json"}],
+                                 "url": {
+                                     "raw": "{{baseUrl}}/api/v1/stations/{{stationId}}/history?page=0&size=20",
+                                     "host": ["{{baseUrl}}"],
+                                     "path": ["api", "v1", "stations", "{{stationId}}", "history"],
+                                     "query": [{"key": "page", "value": "0"}, {"key": "size", "value": "20"}]
+                                 },
+                                 "description": "Returns paged station visits, process executions, and process-state events across all shifts. Requires access to the station."
+                             }
+                         }
+                     ]
+                 }
 ]
 }

@@ -18,6 +18,10 @@ spring:
       hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   lifecycle:
     timeout-per-shutdown-phase: 30s
 management:
@@ -31,6 +35,7 @@ management:
         enabled: true
       show-details: when_authorized
 nwtrack:
+  style-files-directory: ${STYLE_FILES_DIRECTORY:./style-files}
   factory-name: ${FACTORY_NAME:NW Track Development Factory}
   factory-timezone: ${FACTORY_TIMEZONE:Asia/Kolkata}
   allowed-origins: ${ALLOWED_ORIGINS:http://localhost:8080}

@@ -61,6 +61,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -139,6 +141,18 @@ class PostgresWorkflowIntegrationTest {
         if(token!=null)builder.header("Authorization","Bearer "+token);
         builder.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         var reply=HttpClient.newHttpClient().send(builder.build(),HttpResponse.BodyHandlers.ofString());
+        return new Reply(reply.statusCode(),reply.body().isBlank()?json.nullNode():json.readTree(reply.body()));
+    }
+    private Reply uploadFile(String path,String filename,byte[] content,String token)throws Exception{
+        String boundary="----nwtrack-"+UUID.randomUUID();
+        ByteArrayOutputStream body=new ByteArrayOutputStream();
+        body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename+"\"\r\nContent-Type: application/pdf\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(content);
+        body.write(("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8));
+        var builder=HttpRequest.newBuilder(URI.create("http://localhost:"+port+path))
+            .header("Content-Type","multipart/form-data; boundary="+boundary);
+        if(token!=null)builder.header("Authorization","Bearer "+token);
+        var reply=HttpClient.newHttpClient().send(builder.POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(),HttpResponse.BodyHandlers.ofString());
         return new Reply(reply.statusCode(),reply.body().isBlank()?json.nullNode():json.readTree(reply.body()));
     }
     private String login(String user,String channel)throws Exception{
@@ -394,6 +408,102 @@ class PostgresWorkflowIntegrationTest {
     private void givenNotification(BackendFixture f, UUID recipient) {
         jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'INCOMING_LOT',?::jsonb)",
                 UUID.randomUUID(), recipient, "{\"lotId\":\"" + f.lot() + "\",\"lotStatus\":\"OLD\"}");
+    }
+
+    @Test void draftStyleWithoutLotsReturnsZeroTotalQuantity() throws Exception {
+        String admin = login("admin", "PC");
+        UUID actor = jdbc.queryForObject("select id from users where username='admin'", UUID.class);
+        UUID style = production.createStyle("DRAFT-" + UUID.randomUUID(), null, actor);
+        Reply response = call("GET", "/api/v1/styles/" + style, null, admin);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.body().path("status").asText()).isEqualTo("DRAFT");
+        assertThat(response.body().path("total_quantity").asInt()).isZero();
+    }
+
+    @Test void styleAttachmentsAreValidatedStoredAndDownloaded() throws Exception {
+        String admin=login("admin","PC");
+        UUID actor=jdbc.queryForObject("select id from users where username='admin'",UUID.class);
+        UUID style=production.createStyle("FILE-"+UUID.randomUUID(),null,actor);
+        byte[] pdf="%PDF-1.7\nUI integration test".getBytes(StandardCharsets.US_ASCII);
+        Path directory=Path.of("./style-files").toAbsolutePath().normalize();
+        try {
+            Reply uploaded=uploadFile("/api/v1/styles/"+style+"/files","spec.pdf",pdf,admin);
+            assertThat(uploaded.status()).isEqualTo(200);
+            String fileId=uploaded.body().path("id").asText();
+            assertThat(uploaded.body().path("file_size").asInt()).isEqualTo(pdf.length);
+            Reply rejected=uploadFile("/api/v1/styles/"+style+"/files","spec.txt",pdf,admin);
+            assertThat(rejected.status()).isEqualTo(400);
+            byte[] oversized=new byte[5*1024*1024+1];
+            byte[] signature="%PDF-1.7".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(signature,0,oversized,0,signature.length);
+            assertThat(uploadFile("/api/v1/styles/"+style+"/files","large.pdf",oversized,admin).status()).isEqualTo(413);
+
+            Reply listed=call("GET","/api/v1/styles/"+style+"/files",null,admin);
+            assertThat(listed.status()).isEqualTo(200);
+            assertThat(listed.body().size()).isEqualTo(1);
+            var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+                    URI.create("http://localhost:"+port+"/api/v1/styles/"+style+"/files/"+fileId))
+                    .header("Authorization","Bearer "+admin).GET().build(),HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).isEqualTo(pdf);
+            assertThat(response.headers().firstValue("Content-Disposition").orElse("")).contains("spec.pdf");
+        } finally {
+            List<String> keys=jdbc.queryForList("select storage_key from style_files where style_id=?",String.class,style);
+            jdbc.update("delete from style_files where style_id=?",style);
+            for(String key:keys)Files.deleteIfExists(directory.resolve(key));
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    @Test void receivingAtProcessAreaWaitsUntilProcessStartsAndReportsDurations() throws Exception {
+        String admin = login("admin", "PC");
+        BackendFixture f = givenDispatchedLot("PROCESS");
+        placements.receiveAndPlace(f.visit(), f.actor(),
+                new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA, f.execution(), null));
+        assertThat(jdbc.queryForObject("select status from lots where id=?", String.class, f.lot())).isEqualTo("WAITING");
+        assertThat(call("GET", "/api/v1/lots/" + f.lot(), null, admin).body().path("status").asText()).isEqualTo("WAITING");
+        Reply waitingLots=call("GET","/api/v1/lots?status=WAITING&size=100",null,admin);
+        assertThat(waitingLots.body().path("items").findValuesAsText("id")).contains(f.lot().toString());
+        Reply dashboard=call("GET","/api/v1/dashboard",null,admin);
+        assertThat(dashboard.body().path("metrics").path("waitingLots").asInt()).isGreaterThanOrEqualTo(1);
+        jdbc.update("update lots set created_at=now()-interval '30 seconds',waiting_started_at=now()-interval '12 seconds' where id=?", f.lot());
+
+        machines.transition(f.execution(), "start", null, f.tag(), List.of(), f.actor());
+
+        var lot = jdbc.queryForMap("select status,waiting_started_at,waiting_duration_seconds from lots where id=?", f.lot());
+        assertThat(lot.get("status")).isEqualTo("IN_PROCESS");
+        assertThat(lot.get("waiting_started_at")).isNull();
+        assertThat(((Number) lot.get("waiting_duration_seconds")).longValue()).isGreaterThanOrEqualTo(12);
+        var detail = call("GET", "/api/v1/lots/" + f.lot(), null, admin).body();
+        assertThat(detail.path("total_duration_seconds").asLong()).isGreaterThanOrEqualTo(30);
+        assertThat(detail.path("waiting_duration_seconds").asLong()).isGreaterThanOrEqualTo(12);
+        Reply history = call("GET", "/api/v1/stations/" + f.station() + "/history?size=100", null, admin);
+        assertThat(history.status()).isEqualTo(200);
+        assertThat(history.body().path("items").findValuesAsText("lot_id")).contains(f.lot().toString());
+        assertThat(history.body().path("items").get(0).path("processes").isArray()).as(history.body().toString()).isTrue();
+    }
+
+    @Test void routeRevisionKeepsOrClosesWaitingPeriodAccordingToNextStation() {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        placements.receiveAndPlace(f.visit(),f.actor(),
+                new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        OffsetDateTime waitingSince=jdbc.queryForObject("select waiting_started_at from lots where id=?",OffsetDateTime.class,f.lot());
+
+        revisions.revise(f.style(),null,List.of(f.secondProcess()),null,"Keep work at this station",
+                StyleRevisionService.Scope.ALL_IN_PROGRESS,f.actor(),"NW");
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("WAITING");
+        assertThat(jdbc.queryForObject("select waiting_started_at from lots where id=?",OffsetDateTime.class,f.lot())).isEqualTo(waitingSince);
+
+        UUID nextStation=UUID.randomUUID(),nextProcess=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?)",nextStation,"REV-S-"+nextStation,"Revised station");
+        jdbc.update("insert into processes(id,code,name,station_id,nfc_mode) values (?,?,?,?,'PROCESS')",
+                nextProcess,"REV-P-"+nextProcess,"Revised process",nextStation);
+        revisions.revise(f.style(),null,List.of(nextProcess),null,"Move work to another station",
+                StyleRevisionService.Scope.ALL_IN_PROGRESS,f.actor(),"NW");
+        var lot=jdbc.queryForMap("select status,waiting_started_at,waiting_duration_seconds from lots where id=?",f.lot());
+        assertThat(lot.get("status")).isEqualTo("READY_FOR_DISPATCH");
+        assertThat(lot.get("waiting_started_at")).isNull();
+        assertThat(((Number)lot.get("waiting_duration_seconds")).longValue()).isGreaterThanOrEqualTo(0);
     }
 
     @Test void givenLotsWithDifferentStatusesWhenFilteringThenCountsSearchAndPaginationUseExactCurrentStatus() throws Exception {
@@ -872,17 +982,22 @@ class PostgresWorkflowIntegrationTest {
         jdbc.update("update lots set lot_number='LOT-1700000000000-149',lot_sequence=149 where id=?",old);
         jdbc.update("update styles set last_lot_sequence=149 where id=?",style);
         UUID next=production.createLot(style,null,actor);
-        assertThat(jdbc.queryForObject("select lot_number from lots where id=?",String.class,next)).isEqualTo("LOT-AB12"+suffix+"-150");
+        assertThat(jdbc.queryForObject("select lot_number from lots where id=?",String.class,next)).isEqualTo("LOT-AB__12"+suffix+"-150");
         assertThat(jdbc.queryForObject("select lot_number from lots where id=?",String.class,old)).isEqualTo("LOT-1700000000000-149");
-        assertThatThrownBy(()->production.createStyle("AB12"+suffix,null,actor))
+        assertThatThrownBy(()->production.createStyle("AB / 12"+suffix,null,actor))
             .isInstanceOf(BusinessRuleException.class).hasMessageContaining("same lot prefix");
-        assertThat(jdbc.queryForObject("select count(*) from styles where style_number=?",Integer.class,"AB12"+suffix)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from styles where style_number=?",Integer.class,"AB / 12"+suffix)).isZero();
         assertThatThrownBy(()->production.createStyle(" / - ",null,actor))
             .isInstanceOf(BusinessRuleException.class).hasMessageContaining("letter or digit");
+        UUID spacedStyle=production.createConfiguredStyle("WITH SPACE-"+suffix,null,actor,List.of(process));
+        production.release(spacedStyle);
+        UUID spacedLot=production.createLot(spacedStyle,null,actor);
+        assertThat(jdbc.queryForObject("select lot_number from lots where id=?",String.class,spacedLot))
+                .isEqualTo("LOT-WITH_SPACE"+suffix+"-001");
         // Different styles that sanitize identically cannot both reserve a prefix concurrently.
         try(var executor=Executors.newFixedThreadPool(2)){
             var a=executor.submit(()->{try{production.createStyle("RACE-"+suffix,null,actor);return true;}catch(BusinessRuleException ex){return false;}});
-            var b=executor.submit(()->{try{production.createStyle("RACE /"+suffix,null,actor);return true;}catch(BusinessRuleException ex){return false;}});
+            var b=executor.submit(()->{try{production.createStyle("RACE/"+suffix,null,actor);return true;}catch(BusinessRuleException ex){return false;}});
             assertThat(List.of(a.get(),b.get())).containsExactlyInAnyOrder(true,false);
         }
     }
@@ -1617,12 +1732,14 @@ class PostgresWorkflowIntegrationTest {
         String processUid="P-"+suffix,deviceUid="D-"+suffix,storageUid="S-"+suffix;
         for(String uid:List.of(processUid,deviceUid,storageUid))assertThat(call("POST","/api/v1/nfc-tags",Map.of("name","Friendly "+uid,"uid",uid),admin).status()).isEqualTo(200);
         assertThat(call("POST","/api/v1/nfc-tags",Map.of("name",("Friendly "+processUid).toUpperCase(Locale.ROOT),"uid","EXTRA-"+suffix),admin).status()).isEqualTo(409);
-        var payload=new LinkedHashMap<String,Object>();payload.put("code","P-"+suffix);payload.put("name","Preparation");payload.put("description","Process description");payload.put("stationReference","REF-"+suffix);payload.put("nfcMode","PROCESS");payload.put("nfcUid",processUid);payload.put("devices",List.of());
+        String stepDescription="D".repeat(2000);
+        var payload=new LinkedHashMap<String,Object>();payload.put("code","P-"+suffix);payload.put("name","Preparation");payload.put("description",stepDescription);payload.put("targetDurationSeconds",900);payload.put("stationReference","REF-"+suffix);payload.put("nfcMode","PROCESS");payload.put("nfcUid",processUid);payload.put("devices",List.of());
         Reply process=call("POST","/api/v1/processes",payload,admin);
         assertThat(process.status()).as(process.body().toString()).isEqualTo(200);
-        assertThat(process.body().get("description").asText()).isEqualTo("Process description");
+        assertThat(process.body().get("description").asText()).hasSize(2000);
+        assertThat(process.body().get("target_duration_seconds").asInt()).isEqualTo(900);
         String station=process.body().get("station_id").asText(),processId=process.body().get("id").asText();
-        payload.put("code","D-"+suffix);payload.put("name","Washing");payload.put("nfcMode","DEVICES");payload.remove("nfcUid");payload.put("devices",List.of(Map.of("name","Washer","description","Device description","type","WASHER","nfcUid",deviceUid)));
+        payload.put("code","D-"+suffix);payload.put("name","Washing");payload.put("description","Washing instructions");payload.put("targetDurationSeconds",1200);payload.put("nfcMode","DEVICES");payload.remove("nfcUid");payload.put("devices",List.of(Map.of("name","Washer","description","Device description","type","WASHER","nfcUid",deviceUid)));
         Reply deviceProcess=call("POST","/api/v1/processes",payload,admin);
         assertThat(deviceProcess.status()).as(deviceProcess.body().toString()).isEqualTo(200);
         assertThat(deviceProcess.body().get("station_id").asText()).isEqualTo(station);
@@ -1880,7 +1997,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("22");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("23");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");

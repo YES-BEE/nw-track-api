@@ -75,7 +75,7 @@ public class ProductionService {
             jdbc.update("update trolleys set status=case when active then 'AVAILABLE' else 'INACTIVE' end,version=version+1 where id=?",trolley);
         }
         jdbc.update("update storage_occupancies set retrieved_at=now(),retrieved_by=? where lot_id=? and retrieved_at is null",actor,lotId);
-        jdbc.update("update lots set status='CANCELLED',current_location_type='CANCELLED',current_location_id=null,cancelled_at=now(),cancellation_reason=?,version=version+1 where id=?",reason,lotId);
+        jdbc.update("update lots set status='CANCELLED',waiting_duration_seconds=waiting_duration_seconds+case when status='WAITING' and waiting_started_at is not null then greatest(0,extract(epoch from now()-waiting_started_at)::bigint) else 0 end,waiting_started_at=null,current_location_type='CANCELLED',current_location_id=null,cancelled_at=now(),cancellation_reason=?,version=version+1 where id=?",reason,lotId);
         jdbc.update("insert into lot_location_events(lot_id,location_type,actor_id,detail) values (?,'CANCELLED',?,jsonb_build_object('reason',?::text))",lotId,actor,reason);
         jdbc.update("insert into audit_log(actor_id,action,object_type,object_id,outcome,reason) values (?,'CANCEL','LOT',?,'SUCCESS',?)",actor,lotId,reason);
     }
@@ -88,11 +88,11 @@ public class ProductionService {
         return new LotNumber(String.format(Locale.ROOT,"LOT-%s-%03d",prefix,sequence),sequence);
     }
     private String reserveLotPrefix(UUID styleId,String styleNumber){
-        String prefix=styleNumber.replaceAll("[^A-Za-z0-9]","");
-        if(prefix.isEmpty())throw new BusinessRuleException("INVALID_LOT_PREFIX","Style number must contain at least one letter or digit");
+        String prefix=styleNumber.replaceAll("[^A-Za-z0-9 ]","").replace(" ","_");
+        if(!prefix.matches(".*[A-Za-z0-9].*"))throw new BusinessRuleException("INVALID_LOT_PREFIX","Style number must contain at least one letter or digit");
         jdbc.update("insert into style_lot_number_prefixes(prefix,style_id) values (?,?) on conflict(prefix) do nothing",prefix,styleId);
         UUID owner=jdbc.queryForObject("select style_id from style_lot_number_prefixes where prefix=?",UUID.class,prefix);
-        if(!styleId.equals(owner))throw new BusinessRuleException("LOT_PREFIX_IN_USE","Another style uses the same lot prefix after removing spaces and special characters");
+        if(!styleId.equals(owner))throw new BusinessRuleException("LOT_PREFIX_IN_USE","Another style uses the same lot prefix after normalization");
         return prefix;
     }
     private record LotNumber(String value,long sequence){}
