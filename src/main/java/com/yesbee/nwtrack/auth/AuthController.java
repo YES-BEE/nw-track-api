@@ -40,5 +40,5 @@ public class AuthController {
     public record LoginRequest(@NotBlank String username, @CredentialInput String password,@NotBlank @Pattern(regexp="PC|PAD") String clientType) {
         @Override public String toString() { return "LoginRequest[credentials=REDACTED]"; }
     }
-    public record TokenResponse(String accessToken, String tokenType, long expiresIn, String username, List<String> roles,List<ProcessAssignmentService.View> processAssignments,List<Map<String,Object>> modules) {}
+    public record TokenResponse(String accessToken, String tokenType, long expiresIn, String username, List<String> roles,List<ProcessAssignmentService.View> processAssignments,List<Map<String,Object>> modules,String padWorkflow) {}
 }

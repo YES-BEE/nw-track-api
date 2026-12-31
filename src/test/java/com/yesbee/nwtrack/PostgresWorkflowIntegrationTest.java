@@ -60,6 +60,15 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy;
+import com.yesbee.nwtrack.shared.ApiPage;
+import java.util.Objects;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -306,10 +315,10 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET", base + own.station() + "/overview", null, null).status()).isEqualTo(401);
     }
 
-    @Test void givenProcessTargetsWhenConfigurationChangesThenNewExecutionsSnapshotNewTargetOnly() {
+    @Test void givenStyleTargetsWhenMasterConfigurationChangesThenExecutionTargetsStayUnchanged() {
         BackendFixture f = givenDispatchedLot("PROCESS");
         assertThat(jdbc.queryForObject("select planned_duration_seconds from process_executions where id=?", Integer.class, f.execution())).isNull();
-        jdbc.update("update processes set target_duration_seconds=900 where id=?", f.process());
+        jdbc.update("update style_processes set target_duration_seconds=900 where style_id=? and process_id=?", f.style(),f.process());
         UUID lot = production.createLot(f.style(), 10, f.actor());
         Integer target = jdbc.queryForObject("select pe.planned_duration_seconds from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? and pe.process_id=?", Integer.class, lot, f.process());
         assertThat(target).isEqualTo(900);
@@ -376,6 +385,18 @@ class PostgresWorkflowIntegrationTest {
         JsonNode readyStored = call("GET", base + "/lots?queue=READY_TO_DISPATCH", null, admin).body().path("items").get(0);
         assertThat(readyStored.path("workStatus").asText()).isEqualTo("STORED");
         assertThat(readyStored.path("stationOutcome").asText()).isEqualTo("COMPLETED");
+    }
+
+    private UUID givenStationZero() {
+        var existing=jdbc.queryForList("select id from stations where is_station_zero",UUID.class);
+        if(!existing.isEmpty())return existing.getFirst();
+        return jdbc.queryForObject("insert into stations(code,name,is_station_zero) values ('S0','Station 0',true) returning id",UUID.class);
+    }
+    private ApiPage<Map<String,Object>> incomingAsAdmin(UUID station)throws Exception{
+        var context=SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new JwtAuthenticationToken(tokenDecoder.decode(login("admin","PC"))));
+        SecurityContextHolder.setContext(context);
+        try{return operationsController.incoming(station);}finally{SecurityContextHolder.clearContext();}
     }
 
     private BackendFixture givenDispatchedLot(String mode) {
@@ -762,7 +783,7 @@ class PostgresWorkflowIntegrationTest {
         String admin = login("admin", "PC"), suffix = UUID.randomUUID().toString();
         BackendFixture f = givenDispatchedLot("PROCESS");
         Reply role = call("POST", "/api/v1/access-roles", Map.of("name", "Storage BDD " + suffix,
-                "modules", List.of("storage"), "pcAccess", true, "padAccess", true), admin);
+                "modules", List.of("storage"), "pcAccess", true, "padAccess", false), admin);
         assertThat(role.status()).as(role.body().toString()).isEqualTo(200);
         String code = role.body().path("code").asText(), username = "storage-bdd-" + suffix;
         assertThat(call("POST", "/api/v1/users", Map.of("username", username, "displayName", username,
@@ -770,16 +791,16 @@ class PostgresWorkflowIntegrationTest {
         Reply initialLogin = call("POST", "/api/v1/auth/login",
                 Map.of("username", username, "password", "1234", "clientType", "PC"), null);
         assertThat(call("GET", "/api/v1/stations", null, initialLogin.body().path("accessToken").asText()).status()).isEqualTo(403);
-        String pc = login(username, "PC"), pad = login(username, "PAD");
+        String pc = login(username, "PC");
+        assertThat(call("POST", "/api/v1/auth/login", Map.of("username",username,"password","5678","clientType","PAD"),null).status()).isEqualTo(403);
         String stationCode = jdbc.queryForObject("select code from stations where id=?", String.class, f.station());
         jdbc.update("update stations set active=false where id=?", f.station());
         assertThat(call("GET", "/api/v1/storage-units", null, pc).status()).isEqualTo(200);
         assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(403);
         assertThat(call("PUT", "/api/v1/access-roles/" + code, Map.of("modules", List.of()), admin).status()).isEqualTo(200);
+        assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(401);
+        pc=login(username,"PC");
         assertThat(call("GET", "/api/v1/stations", null, pc).status()).isEqualTo(403);
-        Reply removedPad = call("GET", "/api/v1/stations?search=" + stationCode, null, pad);
-        assertThat(removedPad.status()).isEqualTo(200);
-        assertThat(removedPad.body().path("totalElements").asInt()).isZero();
     }
 
     @Test void givenOwnedDispatchedLotWhenConfiguratorReplacesThroughBothEndpointsThenOwnershipAndResponseShapesArePreserved() throws Exception {
@@ -791,6 +812,7 @@ class PostgresWorkflowIntegrationTest {
                     "initialPassword", "1234", "role", "STYLE_CONFIGURATOR"), admin).status()).isEqualTo(200);
         }
         jdbc.update("update styles set created_by=(select id from users where username=?) where id=?", owner, f.style());
+        givenStationZero(); // Style Configurator loading is automatic, with no station grant.
         String pc = login(owner, "PC"), pad = login(owner, "PAD"), other = login(outsider, "PAD");
         UUID first = givenTrolley(), second = givenTrolley();
         assertThat(call("POST", "/api/v1/lots/" + f.lot() + "/trolley-link", Map.of("trolleyId", first), other).status()).isEqualTo(403);
@@ -831,7 +853,7 @@ class PostgresWorkflowIntegrationTest {
         UUID user=givenAssignedRecipient(f,admin),subsequent=givenAssignedRecipient(f,admin);
         jdbc.update("update user_process_assignments set process_id=? where user_id=?",f.secondProcess(),subsequent);
         String username=jdbc.queryForObject("select username from users where id=?",String.class,user);
-        var messaging=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        var messaging=Mockito.mock(SimpMessagingTemplate.class);
         var service=new NotificationService(jdbc,json,messaging);
         service.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station()));
         JsonNode saved=json.readTree(jdbc.queryForObject("select payload::text from notifications where recipient_user_id=? and payload->>'lotId'=?",String.class,user,f.lot().toString()));
@@ -840,11 +862,11 @@ class PostgresWorkflowIntegrationTest {
         JsonNode later=json.readTree(jdbc.queryForObject("select payload::text from notifications where recipient_user_id=? and payload->>'lotId'=?",String.class,subsequent,f.lot().toString()));
         assertThat(later.path("processExecutions").size()).isEqualTo(1);
         assertThat(later.path("processExecutions").get(0).path("process_id").asText()).isEqualTo(f.secondProcess().toString());
-        var direct=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSendToUser(org.mockito.ArgumentMatchers.eq(username),org.mockito.ArgumentMatchers.eq("/queue/events"),direct.capture());
+        var direct=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSendToUser(ArgumentMatchers.eq(username),ArgumentMatchers.eq("/queue/events"),direct.capture());
         assertThat(json.valueToTree(direct.getValue()).path("processExecutions").size()).isEqualTo(1);
-        var topic=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSend(org.mockito.ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
+        var topic=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSend(ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
         assertThat(json.valueToTree(topic.getValue()).path("processExecutions").size()).isEqualTo(2);
         String token=login(username,"PAD");
         jdbc.update("update user_process_assignments set active_on_shift=false where user_id=?",user);
@@ -853,10 +875,10 @@ class PostgresWorkflowIntegrationTest {
         assertThat(rest.path("processExecutions").size()).isEqualTo(1);
         assertThat(rest.path("processExecutions").get(0).path("status").asText()).isEqualTo("SKIPPED");
         assertThat(rest.path("currentProcessId").asText()).isEqualTo(f.secondProcess().toString());
-        org.mockito.Mockito.clearInvocations(messaging);
+        Mockito.clearInvocations(messaging);
         service.lotUpdated(f.lot());
-        var update=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSendToUser(org.mockito.ArgumentMatchers.eq(username),org.mockito.ArgumentMatchers.eq("/queue/events"),update.capture());
+        var update=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSendToUser(ArgumentMatchers.eq(username),ArgumentMatchers.eq("/queue/events"),update.capture());
         assertThat(json.valueToTree(update.getValue()).path("processExecutions").size()).isEqualTo(1);
         for(String role:List.of("NW","ADMIN_IT","PRODUCTION_MANAGER","TOP_MANAGER")){
             jdbc.update("update user_roles set role_id=(select id from roles where code=?) where user_id=?",role,user);
@@ -877,7 +899,7 @@ class PostgresWorkflowIntegrationTest {
         UUID area=UUID.randomUUID(),unit=UUID.randomUUID();
         jdbc.update("insert into storage_locations(id,code,name,active) values (?,?,'Rack 1',false)",unit,"RACK-"+unit);
         jdbc.update("update lots set current_location_type='STORAGE',current_location_id=? where id=?",unit,f.lot());
-        var messaging=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        var messaging=Mockito.mock(SimpMessagingTemplate.class);
         var service=new NotificationService(jdbc,json,messaging);
         service.incoming(f.station(),Map.of("lotId",f.lot(),"destinationStationId",f.station()));
         jdbc.update("update notifications set payload=payload || '{\"storageUnitName\":\"STALE\"}'::jsonb where recipient_user_id=?",user);
@@ -886,12 +908,12 @@ class PostgresWorkflowIntegrationTest {
         assertThat(stored.path("storageUnitName").asText()).isEqualTo("Rack 1");
         assertThat(stored.path("storageUnitCode").asText()).isEqualTo("RACK-"+unit);
         jdbc.update("update lots set current_location_type='PROCESS_AREA',current_location_id=? where id=?",f.station(),f.lot());
-        org.mockito.Mockito.clearInvocations(messaging);
+        Mockito.clearInvocations(messaging);
         service.lotUpdated(f.lot());
-        var direct=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSendToUser(org.mockito.ArgumentMatchers.eq(username),org.mockito.ArgumentMatchers.eq("/queue/events"),direct.capture());
-        var topic=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(messaging).convertAndSend(org.mockito.ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
+        var direct=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSendToUser(ArgumentMatchers.eq(username),ArgumentMatchers.eq("/queue/events"),direct.capture());
+        var topic=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(messaging).convertAndSend(ArgumentMatchers.eq("/topic/stations/"+f.station()),topic.capture());
         JsonNode rest=call("GET","/api/v1/notifications?search="+f.lot(),null,token).body().path("items").get(0).path("payload");
         for(JsonNode payload:List.of(rest,json.valueToTree(direct.getValue()),json.valueToTree(topic.getValue())))
             for(String label:List.of("storageUnitName","storageUnitCode")){
@@ -1152,7 +1174,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/displays/factory-summary",null,scopedToken).body().get("metrics").get("totalLots").asInt()).isPositive();
     }
 
-    @Test void cancellationReleasesTrolleyForReuseAndCannotReleaseItsNextAssignment()throws Exception{
+    @Test void cancellationRetainsTrolleyUntilManualRemovalAndCannotReleaseItsNextAssignment()throws Exception{
         UUID actor=jdbc.queryForObject("select id from users where username='admin'",UUID.class);
         String suffix=UUID.randomUUID().toString();UUID station=UUID.randomUUID(),process=UUID.randomUUID(),trolley=UUID.randomUUID();
         jdbc.update("insert into stations(id,code,name) values (?,?,'Cancel station')",station,"CANCEL-S-"+suffix);
@@ -1161,14 +1183,17 @@ class PostgresWorkflowIntegrationTest {
         UUID first=production.createLot(style,null,actor),next=production.createLot(style,null,actor);
         jdbc.update("insert into trolleys(id,code) values (?,?)",trolley,"CANCEL-T-"+suffix);
         operations.linkTrolley(first,trolley,actor);production.cancelLot(first,"Cancelled",actor);
-        assertThat(jdbc.queryForObject("select status from trolleys where id=?",String.class,trolley)).isEqualTo("AVAILABLE");
-        assertThat(jdbc.queryForObject("select count(*) from lot_trolley_assignments where lot_id=? and released_at is null",Integer.class,first)).isZero();
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?",String.class,trolley)).isEqualTo("IN_USE");
+        assertThat(jdbc.queryForObject("select count(*) from lot_trolley_assignments where lot_id=? and released_at is null",Integer.class,first)).isEqualTo(1);
+        String portal=login("admin","PC");
+        assertThat(confirmRemoval(first,trolley,portal).status()).isEqualTo(200);
         operations.linkTrolley(next,trolley,actor);
         production.cancelLot(first,"Repeated request",actor);
         assertThat(jdbc.queryForObject("select status from trolleys where id=?",String.class,trolley)).isEqualTo("IN_USE");
         assertThat(jdbc.queryForObject("select lot_id from lot_trolley_assignments where trolley_id=? and released_at is null",UUID.class,trolley)).isEqualTo(next);
         jdbc.update("update trolleys set active=false where id=?",trolley);
         production.cancelLot(next,"Inactive trolley",actor);
+        assertThat(confirmRemoval(next,trolley,portal).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select status from trolleys where id=?",String.class,trolley)).isEqualTo("INACTIVE");
     }
 
@@ -1272,7 +1297,7 @@ class PostgresWorkflowIntegrationTest {
         }
     }
 
-    @Test void userStatusIsManagedThroughCreateAndUpdateOnly()throws Exception{
+    @Test void userStatusIsManagedThroughCreateEditAndExplicitStatusActions()throws Exception{
         String admin=login("admin","PC"),name="status-"+UUID.randomUUID();
         Reply created=call("POST","/api/v1/users",Map.of("username",name,"displayName","Status test","initialPassword","1234","role","PRODUCTION_MANAGER"),admin);
         assertThat(created.status()).isEqualTo(200);
@@ -1289,7 +1314,8 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("PUT",path,update,admin).body().get("status").asText()).isEqualTo("ACTIVE");
         update.put("status","UNKNOWN");
         assertThat(call("PUT",path,update,admin).status()).isEqualTo(400);
-        assertThat(call("PATCH",path+"/status",Map.of("enabled",false),admin).status()).isEqualTo(404);
+        assertThat(call("PATCH",path+"/status",Map.of("enabled",false),admin).status()).isEqualTo(405);
+        assertThat(call("PUT",path+"/status",Map.of("status","INACTIVE"),admin).body().path("status").asText()).isEqualTo("INACTIVE");
     }
 
     @Test void givenPinAccountsWhenChangingAndResettingThenSessionsRotateAndAccountsNeverExpire() throws Exception {
@@ -1344,9 +1370,10 @@ class PostgresWorkflowIntegrationTest {
     @Test void styleConfiguratorCanManageProcessesTagsAndStorageOnPc()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString().substring(0,8),username="config-manager-"+suffix;
         assertThat(call("POST","/api/v1/users",Map.of("username",username,"displayName","Configurator","initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
-        String token=login(username,"PC"),processUid="CFG-P-"+suffix,storageUid="CFG-S-"+suffix,spareUid="CFG-T-"+suffix;
-        for(String uid:List.of(processUid,storageUid,spareUid))
+        String token=login(username,"PC"),processUid="CFG-P-"+suffix,storageUid="CFG-S-"+suffix,spareUid="CFG-T-"+suffix,trolleyUid="CFG-TR-"+suffix;
+        for(String uid:List.of(processUid,storageUid,spareUid,trolleyUid))
             assertThat(call("POST","/api/v1/nfc-tags",Map.of("name",uid,"uid",uid),token).status()).isEqualTo(200);
+
         Reply process=call("POST","/api/v1/processes",Map.of(
             "code","CFG-P-"+suffix,"name","Configured process","stationReference","CFG-ST-"+suffix,
             "nfcMode","PROCESS","nfcUid",processUid),token);
@@ -1355,11 +1382,137 @@ class PostgresWorkflowIntegrationTest {
             "stationReference","CFG-ST-"+suffix,"code","CFG-A-"+suffix,"name","Configured area",
             "nfcUid",storageUid),token);
         assertThat(area.status()).as(area.body().toString()).isEqualTo(200);
+
+        String trolleyTag=jdbc.queryForObject("select id::text from nfc_tags where uid=?",String.class,trolleyUid.toUpperCase(Locale.ROOT));
+        Reply trolley=call("POST","/api/v1/trolleys",Map.of("code","CFG-TR-"+suffix),token);
+        assertThat(trolley.status()).as(trolley.body().toString()).isEqualTo(200);
+        Reply assigned=call("PUT","/api/v1/nfc-assignments/"+trolleyTag,Map.of("assetType","TROLLEY","assetId",trolley.body().path("id").asText(),"reason","Portal trolley tag assignment"),token);
+        assertThat(assigned.status()).as(assigned.body().toString()).isEqualTo(200);
+        assertThat(assigned.body().path("trolley_id").asText()).isEqualTo(trolley.body().path("id").asText());
+        assertThat(call("GET","/api/v1/nfc-assignments/"+trolleyTag+"/history",null,token).status()).isEqualTo(200);
+        assertThat(call("DELETE","/api/v1/nfc-assignments/"+trolleyTag,Map.of("reason","Portal trolley tag removal"),token).status()).isEqualTo(200);
+        Reply reassigned=call("PUT","/api/v1/nfc-assignments/"+trolleyTag,Map.of("assetType","TROLLEY","assetId",trolley.body().path("id").asText(),"reason","Portal trolley tag reassignment"),token);
+        assertThat(reassigned.status()).as(reassigned.body().toString()).isEqualTo(200);
         String spareId=jdbc.queryForObject("select id::text from nfc_tags where uid=?",String.class,spareUid.toUpperCase(Locale.ROOT));
         assertThat(call("PUT","/api/v1/nfc-tags/"+spareId,Map.of("name","Updated tag","uid",spareUid),token).status()).isEqualTo(200);
         assertThat(call("DELETE","/api/v1/nfc-tags/"+spareId,null,token).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/processes",null,token).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/storage-units",null,token).status()).isEqualTo(200);
+    }
+
+    @Test void repeatedStyleProcessesSurviveCreateDraftUpdateReleaseAndUnstartedRevision() throws Exception {
+        String admin=login("admin","PC"),suffix=UUID.randomUUID().toString();
+        UUID station=UUID.randomUUID(),first=UUID.randomUUID(),second=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?)",station,"REPEAT-S-"+suffix,"Repeated work station");
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?),(?,?,?,?)",
+                first,"REPEAT-A-"+suffix,"First",station,second,"REPEAT-B-"+suffix,"Second",station);
+        List<UUID> original=List.of(first,second,first);
+        Reply created=call("POST","/api/v1/styles",Map.of("styleNumber","REPEAT-"+suffix,"processIds",original,"lotCount",1,"quantity",10),admin);
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
+        UUID style=UUID.fromString(created.body().path("id").asText());
+        List<UUID> edited=List.of(second,first,second,first);
+        Reply updated=call("PUT","/api/v1/styles/"+style,Map.of("description","Repeated steps","processIds",edited,"lotCount",1,"quantity",10),admin);
+        assertThat(updated.status()).as(updated.body().toString()).isEqualTo(200);
+        assertThat(jdbc.queryForList("select process_id from style_processes where style_id=? order by sequence_no",UUID.class,style)).containsExactlyElementsOf(edited);
+        Reply released=call("POST","/api/v1/styles/"+style+"/release",null,admin);
+        assertThat(released.status()).as(released.body().toString()).isEqualTo(200);
+        UUID lot=jdbc.queryForObject("select id from lots where style_id=?",UUID.class,style);
+        assertThat(jdbc.queryForList("select pe.process_id from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? order by pe.sequence_no",UUID.class,lot)).containsExactlyElementsOf(edited);
+        assertThat(jdbc.queryForObject("select count(distinct srp.style_process_id) from style_route_processes srp join style_route_entries sre on sre.id=srp.route_entry_id where sre.style_id=?",Integer.class,style)).isEqualTo(4);
+        Reply revised=call("POST","/api/v1/styles/"+style+"/revisions/unstarted",Map.of("processIds",original,"reason","Keep each occurrence"),admin);
+        assertThat(revised.status()).as(revised.body().toString()).isEqualTo(200);
+        assertThat(revised.body().path("affectedLots").asInt()).isEqualTo(1);
+        assertThat(jdbc.queryForList("select pe.process_id from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? order by pe.sequence_no",UUID.class,lot)).containsExactlyElementsOf(original);
+        Reply route=call("GET","/api/v1/styles/"+style+"/derived-route",null,admin);
+        assertThat(route.body().get(0).path("processes").findValuesAsText("processId")).containsExactly(first.toString(),second.toString(),first.toString());
+        UUID actor=jdbc.queryForObject("select id from users where username='admin'",UUID.class);
+        UUID visit=jdbc.queryForObject("select id from station_visits where lot_id=?",UUID.class,lot);
+        List<UUID> executions=jdbc.queryForList("select id from process_executions where station_visit_id=? order by sequence_no",UUID.class,visit);
+        operations.linkTrolley(lot,givenTrolley(),actor);
+        operations.dispatch(lot,actor);
+        placements.receiveAndPlace(visit,actor,new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,executions.getFirst(),null));
+        assertThatThrownBy(()->operations.transition(executions.get(2),"IN_PROGRESS",null,actor,false))
+                .isInstanceOf(BusinessRuleException.class).extracting(e->((BusinessRuleException)e).code()).isEqualTo("PROCESS_ORDER_VIOLATION");
+        for(UUID execution:executions){
+            operations.transition(execution,"IN_PROGRESS",null,actor,false);
+            operations.transition(execution,"COMPLETED",null,actor,false);
+        }
+        assertThat(jdbc.queryForObject("select count(*) from process_executions where station_visit_id=? and status='COMPLETED'",Integer.class,visit)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,lot)).isEqualTo("COMPLETED");
+    }
+
+    @Test void repeatedProcessReturnsToAnEarlierStationThroughSeparateVisits() throws Exception {
+        String admin=login("admin","PC"),suffix=UUID.randomUUID().toString();
+        UUID actor=jdbc.queryForObject("select id from users where username='admin'",UUID.class);
+        UUID washingStation=UUID.randomUUID(),dryingStation=UUID.randomUUID(),washing=UUID.randomUUID(),drying=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?),(?,?,?)",washingStation,"RETURN-A-"+suffix,"Washing",dryingStation,"RETURN-B-"+suffix,"Drying");
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?),(?,?,?,?)",washing,"RETURN-W-"+suffix,"Washing",washingStation,drying,"RETURN-D-"+suffix,"Drying",dryingStation);
+        List<UUID> sequence=List.of(washing,drying,washing);
+        Reply created=call("POST","/api/v1/styles",Map.of("styleNumber","RETURN-"+suffix,"processIds",sequence,"lotCount",1,"quantity",10),admin);
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
+        UUID style=UUID.fromString(created.body().path("id").asText());
+        Reply edited=call("PUT","/api/v1/styles/"+style,Map.of("processIds",List.of(washing,washing,drying,washing),"lotCount",1,"quantity",10),admin);
+        assertThat(edited.status()).as(edited.body().toString()).isEqualTo(200);
+        Reply released=call("POST","/api/v1/styles/"+style+"/release",null,admin);
+        assertThat(released.status()).as(released.body().toString()).isEqualTo(200);
+        assertThat(jdbc.queryForList("select station_id from style_route_entries where style_id=? order by sequence_no",UUID.class,style)).containsExactly(washingStation,dryingStation,washingStation);
+        UUID lot=jdbc.queryForObject("select id from lots where style_id=?",UUID.class,style);
+        assertThat(jdbc.queryForObject("select count(*) from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=?",Integer.class,lot)).isEqualTo(4);
+        Reply revised=call("POST","/api/v1/styles/"+style+"/revisions/unstarted",Map.of("processIds",sequence,"reason","Return for the second washing"),admin);
+        assertThat(revised.status()).as(revised.body().toString()).isEqualTo(200);
+        List<UUID> visits=jdbc.queryForList("select sv.id from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? order by lr.sequence_no",UUID.class,lot);
+        assertThat(visits).hasSize(3).doesNotHaveDuplicates();
+        List<UUID> executions=jdbc.queryForList("select pe.id from process_executions pe join station_visits sv on sv.id=pe.station_visit_id join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? order by lr.sequence_no,pe.sequence_no",UUID.class,lot);
+        assertThat(executions).hasSize(3).doesNotHaveDuplicates();
+        for(int index=0;index<visits.size();index++){
+            operations.linkTrolley(lot,givenTrolley(),actor);
+            operations.dispatch(lot,actor);
+            placements.receiveAndPlace(visits.get(index),actor,new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,executions.get(index),null));
+            Reply washingQueue=call("GET","/api/v1/stations/"+washingStation+"/work-in-progress",null,admin);
+            assertThat(washingQueue.status()).as(washingQueue.body().toString()).isEqualTo(200);
+            assertThat(washingQueue.body().path("totalElements").asInt()).isEqualTo(index==1?0:1);
+            assertThat(jdbc.queryForObject("select current_route_sequence from lots where id=?",Integer.class,lot)).isEqualTo(index+1);
+            if(index==0){
+                assertThatThrownBy(()->operations.transition(executions.get(2),"IN_PROGRESS",null,actor,false))
+                        .isInstanceOf(BusinessRuleException.class).extracting(e->((BusinessRuleException)e).code()).isEqualTo("PROCESS_NOT_AT_STATION");
+            }
+            operations.transition(executions.get(index),"IN_PROGRESS",null,actor,false);
+            operations.transition(executions.get(index),"COMPLETED",null,actor,false);
+            if(index==0){
+                Reply ready=call("GET","/api/v1/displays/stations/"+washingStation+"/overview?styleId="+style,null,admin);
+                assertThat(ready.status()).as(ready.body().toString()).isEqualTo(200);
+                assertThat(ready.body().path("queues").path("readyToDispatch").path("totalElements").asInt()).isEqualTo(1);
+            }
+        }
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,lot)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select count(*) from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? and pe.status='COMPLETED'",Integer.class,lot)).isEqualTo(3);
+    }
+
+    @Test void inProgressRevisionCanAppendAReturnVisitForARepeatedProcess() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        UUID station=UUID.randomUUID(),process=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,?)",station,"REV-RETURN-"+station,"Intervening station");
+        jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?)",process,"REV-RETURN-P-"+process,"Intervening work",station);
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        operations.transition(f.execution(),"IN_PROGRESS",null,f.actor(),false);
+        operations.transition(f.execution(),"COMPLETED",null,f.actor(),false);
+        var revised=revisions.revise(f.style(),null,List.of(f.process(),f.secondProcess(),process,f.process()),null,
+                "Return after intervening work",StyleRevisionService.Scope.ALL_IN_PROGRESS,f.actor(),"NW");
+        assertThat(revised.affectedLots()).isEqualTo(1);
+        assertThat(jdbc.queryForList("select pe.process_id from process_executions pe join station_visits sv on sv.id=pe.station_visit_id join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and lr.sequence_no>1 order by lr.sequence_no,pe.sequence_no",UUID.class,f.lot())).containsExactly(f.secondProcess(),process,f.process());
+        assertThat(jdbc.queryForList("select station_id from lot_route_entries where lot_id=? and sequence_no>1 order by sequence_no",UUID.class,f.lot())).containsExactly(f.station(),station,f.station());
+    }
+
+    @Test void inProgressRevisionSkipsOnlyTheCompletedOccurrenceOfARepeatedProcess() throws Exception {
+        BackendFixture f=givenDispatchedLot("PROCESS");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        operations.transition(f.execution(),"IN_PROGRESS",null,f.actor(),false);
+        operations.transition(f.execution(),"COMPLETED",null,f.actor(),false);
+        var revision=revisions.revise(f.style(),null,List.of(f.process(),f.process(),f.secondProcess()),null,
+                "Repeat the first process",StyleRevisionService.Scope.ALL_IN_PROGRESS,f.actor(),"NW");
+        assertThat(revision.affectedLots()).isEqualTo(1);
+        assertThat(jdbc.queryForList("select pe.process_id from process_executions pe join station_visits sv on sv.id=pe.station_visit_id join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and lr.sequence_no=(select current_route_sequence from lots where id=?) order by pe.sequence_no",UUID.class,f.lot(),f.lot())).containsExactly(f.process(),f.secondProcess());
+        assertThat(jdbc.queryForObject("select count(*) from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? and pe.process_id=? and pe.status='COMPLETED'",Integer.class,f.lot(),f.process())).isEqualTo(1);
     }
 
     @Test void plannedLotsAreGeneratedAtReleaseAndConfiguratorOwnsAllLotsOfTheirStyles()throws Exception{
@@ -1420,16 +1573,17 @@ class PostgresWorkflowIntegrationTest {
         // Lot Management allows choosing and releasing a trolley without general configuration access.
         Reply trolley=call("POST","/api/v1/trolleys",Map.of("code","LM-T-"+suffix),admin);
         String trolleyId=trolley.body().get("id").asText();
+        givenStationZero(); // Style Configurator loading is automatic, with no station grant.
         String pad=login(owner,"PAD"),otherPad=login(other,"PAD"),uid="PAD-"+suffix;
         jdbc.update("insert into nfc_tags(id,uid,name,asset_type,trolley_id,active) values (?,?,?,'TROLLEY',?::uuid,true)",UUID.randomUUID(),uid.toUpperCase(),uid,trolleyId);
         assertThat(call("GET","/api/v1/styles",null,pad).body().get("totalElements").asInt()).isEqualTo(1);
         assertThat(call("GET",styleLots,null,pad).body().get("totalElements").asInt()).isEqualTo(4);
         assertThat(call("GET",styleLots,null,otherPad).status()).isEqualTo(403);
-        assertThat(call("POST","/api/v1/nfc/resolve",java.util.Map.of("uid",uid),pad).status()).isEqualTo(200);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",uid),pad).status()).isEqualTo(200);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
         String padLot=initial.body().get("items").get(1).get("id").asText();
-        String padTrolley=call("POST","/api/v1/trolleys",java.util.Map.of("code","PAD-T-"+suffix),admin).body().get("id").asText();
-        assertThat(call("PUT","/api/v1/lots/"+padLot+"/trolley",java.util.Map.of("trolleyId",padTrolley),pad).status()).isEqualTo(200);
+        String padTrolley=call("POST","/api/v1/trolleys",Map.of("code","PAD-T-"+suffix),admin).body().get("id").asText();
+        assertThat(call("PUT","/api/v1/lots/"+padLot+"/trolley",Map.of("trolleyId",padTrolley),pad).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select status from lots where id=?::uuid",String.class,padLot)).isEqualTo("DISPATCHED");
         assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=?::uuid and event_type='INCOMING_LOT'",Integer.class,padLot)).isEqualTo(1);
         jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) select ?,id,'INCOMING_LOT',jsonb_build_object('lotId',?,'lotStatus','OLD') from users where username=?",UUID.randomUUID(),padLot,owner);
@@ -1438,16 +1592,16 @@ class PostgresWorkflowIntegrationTest {
         assertThat(live.body().get("items").get(0).get("payload").get("lotStatus").asText()).isEqualTo("DISPATCHED");
         jdbc.update("update lots set version=version+1 where id=?::uuid",padLot);
         assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id=?::uuid and event_type='LOT_UPDATED'",Integer.class,padLot)).isGreaterThan(0);
-        assertThat(call("POST",lotPath+"/trolley-link",java.util.Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
+        assertThat(call("POST",lotPath+"/trolley-link",Map.of("trolleyId",trolleyId),otherPad).status()).isEqualTo(403);
         assertThat(call("POST",lotPath+"/dispatch",null,pad).status()).isEqualTo(403);
         String pcLot=additional.body().get("items").get(1).get("id").asText();
-        String pcTrolley=call("POST","/api/v1/trolleys",java.util.Map.of("code","PC-T-"+suffix),admin).body().get("id").asText();
-        assertThat(call("PUT","/api/v1/lots/"+pcLot+"/trolley",java.util.Map.of("trolleyId",pcTrolley),creator).status()).isEqualTo(200);
+        String pcTrolley=call("POST","/api/v1/trolleys",Map.of("code","PC-T-"+suffix),admin).body().get("id").asText();
+        assertThat(call("PUT","/api/v1/lots/"+pcLot+"/trolley",Map.of("trolleyId",pcTrolley),creator).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select status from lots where id=?::uuid",String.class,pcLot)).isEqualTo("DISPATCHED");
         assertThat(call("GET","/api/v1/trolleys/available",null,creator).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/trolleys",null,creator).status()).isEqualTo(200);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),outsider).status()).isEqualTo(403);
-        Reply mapped=call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),admin);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),outsider).status()).isEqualTo(403);
+        Reply mapped=call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),admin);
         assertThat(mapped.status()).as(mapped.body().toString()).isEqualTo(200);
         assertThat(mapped.body().get("trolley_id").asText()).isEqualTo(trolleyId);
         String second=additional.body().get("items").get(0).get("id").asText();
@@ -1457,9 +1611,9 @@ class PostgresWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("select status from trolleys where id=?::uuid",String.class,trolleyId)).isEqualTo("AVAILABLE");
         assertThat(call("DELETE",lotPath+"/trolley",null,admin).status()).isEqualTo(200);
         jdbc.update("update trolleys set active=false where id=?::uuid",trolleyId);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(409);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(409);
         jdbc.update("update trolleys set active=true where id=?::uuid",trolleyId);
-        assertThat(call("PUT",lotPath+"/trolley",java.util.Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(200);
+        assertThat(call("PUT",lotPath+"/trolley",Map.of("trolleyId",trolleyId),admin).status()).isEqualTo(200);
         jdbc.update("update lots set status='DISPATCHED' where id=?::uuid",lotId);
         assertThat(call("DELETE",lotPath+"/trolley",null,creator).status()).isEqualTo(409);
         assertThat(call("POST",lotPath+"/dispatch",null,creator).status()).isEqualTo(403);
@@ -1467,7 +1621,7 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void styleConfiguratorPadManagesTagsForAllAssetTypes()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString(),user="tag-pad-"+suffix;
-        assertThat(call("POST","/api/v1/users",java.util.Map.of("username",user,"displayName",user,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
+        assertThat(call("POST","/api/v1/users",Map.of("username",user,"displayName",user,"initialPassword","1234","role","STYLE_CONFIGURATOR"),admin).status()).isEqualTo(200);
         String pad=login(user,"PAD");
         UUID station=UUID.randomUUID(),process=UUID.randomUUID(),deviceProcess=UUID.randomUUID(),machine=UUID.randomUUID(),area=UUID.randomUUID(),unit=UUID.randomUUID(),trolley=UUID.randomUUID();
         jdbc.update("insert into stations(id,code,name) values (?,?,?)",station,"TP-S-"+suffix,"Station");
@@ -1478,23 +1632,23 @@ class PostgresWorkflowIntegrationTest {
         for(String path:List.of("/api/v1/stations","/api/v1/processes","/api/v1/machines","/api/v1/storage-units","/api/v1/storage-units/"+unit,"/api/v1/storage-locations","/api/v1/trolleys"))
             assertThat(call("GET",path,null,pad).status()).as(path).isEqualTo(200);
         String uid=("TAG-"+suffix).toUpperCase();
-        Reply created=call("POST","/api/v1/nfc-tags",java.util.Map.of("uid",uid,"name","Scanned "+suffix),pad);
+        Reply created=call("POST","/api/v1/nfc-tags",Map.of("uid",uid,"name","Scanned "+suffix),pad);
         assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
         String tag=created.body().get("id").asText();
         assertThat(call("GET","/api/v1/nfc-tags/"+tag,null,pad).status()).isEqualTo(200);
-        assertThat(call("PUT","/api/v1/nfc-tags/"+tag,java.util.Map.of("uid",uid,"name","Updated "+suffix),pad).status()).isEqualTo(200);
-        var targets=java.util.Map.of("TROLLEY",trolley,"STATION",station,"PROCESS",process,"MACHINE",machine,"STORAGE_UNIT",unit);
+        assertThat(call("PUT","/api/v1/nfc-tags/"+tag,Map.of("uid",uid,"name","Updated "+suffix),pad).status()).isEqualTo(200);
+        var targets=Map.of("TROLLEY",trolley,"STATION",station,"PROCESS",process,"MACHINE",machine,"STORAGE_UNIT",unit);
         for(var target:targets.entrySet()){
-            Reply assigned=call("PUT","/api/v1/nfc-assignments/"+tag,java.util.Map.of("assetType",target.getKey(),"assetId",target.getValue(),"reason","Scanned tag"),pad);
+            Reply assigned=call("PUT","/api/v1/nfc-assignments/"+tag,Map.of("assetType",target.getKey(),"assetId",target.getValue(),"reason","Scanned tag"),pad);
             assertThat(assigned.status()).as(target.getKey()+" "+assigned.body()).isEqualTo(200);
             if("STORAGE_UNIT".equals(target.getKey()))jdbc.update("update storage_locations set active=true where id=?",unit);
-            assertThat(call("POST","/api/v1/nfc/resolve",java.util.Map.of("uid",uid),pad).status()).isEqualTo(200);
+            assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",uid),pad).status()).isEqualTo(200);
             if("STORAGE_UNIT".equals(target.getKey()))jdbc.update("update storage_locations set active=false where id=?",unit);
         }
         assertThat(call("GET","/api/v1/nfc-assignments/"+tag+"/history",null,pad).body().get("totalElements").asInt()).isEqualTo(5);
-        assertThat(call("DELETE","/api/v1/nfc-assignments/"+tag,java.util.Map.of("reason","Replace tag"),pad).status()).isEqualTo(200);
+        assertThat(call("DELETE","/api/v1/nfc-assignments/"+tag,Map.of("reason","Replace tag"),pad).status()).isEqualTo(200);
         assertThat(call("DELETE","/api/v1/nfc-tags/"+tag,null,pad).status()).isEqualTo(200);
-        assertThat(call("POST","/api/v1/stations",java.util.Map.of("code","NO","name","No","stationType","PRODUCTION"),pad).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/stations",Map.of("code","NO","name","No","stationType","PRODUCTION"),pad).status()).isEqualTo(403);
     }
 
     @Test void lotQuantityEditingEnforcesOwnershipStagesAndAuditHistory()throws Exception{
@@ -1616,6 +1770,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("GET","/api/v1/modules/"+moduleKey+"/content",null,token).body().get("status").asText()).isEqualTo("WORK_IN_PROGRESS");
         // Role changes affect existing JWTs immediately; Dashboard and Reports stay independent.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("dashboard")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/dashboard",null,token).status()).isEqualTo(200);
         for(String type:List.of("lots","styles","stations","processes")){
             assertThat(call("POST","/api/v1/dashboard/filter-options/"+type,Map.of(),token).status()).isEqualTo(200);
@@ -1624,6 +1779,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/reports/lot-progress",Map.of(),token).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/reports/style-progress",null,token).status()).isEqualTo(403);
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("reports")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         for(String type:List.of("lots","styles","stations","processes")){
             assertThat(call("POST","/api/v1/dashboard/filter-options/"+type,Map.of(),token).status()).isEqualTo(403);
             assertThat(call("POST","/api/v1/reports/filter-options/"+type,Map.of(),token).status()).isEqualTo(200);
@@ -1633,6 +1789,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("DELETE","/api/v1/access-roles/"+code,null,admin).status()).isEqualTo(409);
         // Storage form lookups work without access to Process or Tag Management.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("storage")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/storage-units",null,token).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/nfc-tags",null,token).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/ui/lookups",null,token).body().has("tags")).isTrue();
@@ -1641,10 +1798,12 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/storage-units",Map.of("code","ALLOW-"+suffix,"name","Shared unit","nfcUid",uid),token).status()).isEqualTo(200);
         // USERS lookup supplies dynamic role choices without the ROLES administration module.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of("users")),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/access-roles/options",null,token).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/access-roles",null,token).status()).isEqualTo(403);
         // A module with no grants still permits login/me, but no application data.
         assertThat(call("PUT","/api/v1/access-roles/"+code,Map.of("modules",List.of()),admin).status()).isEqualTo(200);
+        assertThat(call("GET","/api/v1/auth/me",null,token).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");token=login(username,"PC");
         assertThat(call("GET","/api/v1/auth/me",null,token).body().get("modules").size()).isZero();
         assertThat(call("GET","/api/v1/ui/lookups",null,token).status()).isEqualTo(403);
         // Style Configurator creates atomically and sees only its own records, including drafts.
@@ -1664,14 +1823,17 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/styles/"+styleId+"/release",null,otherToken).status()).isEqualTo(403);
         assertThat(call("POST","/api/v1/styles/"+styleId+"/release",null,authorToken).status()).isEqualTo(200);
         assertThat(call("POST","/api/v1/styles",Map.of("styleNumber","EMPTY-"+suffix),authorToken).status()).isEqualTo(400);
-        // Failed route validation rolls back the whole create.
+        // Configurators may return to an earlier station in a later route visit.
         UUID sameStationProcess=UUID.randomUUID();jdbc.update("insert into processes(id,code,name,station_id) values (?,?,?,?)",sameStationProcess,"SECOND-"+suffix,"Second",station);
-        assertThat(call("POST","/api/v1/styles",Map.of("styleNumber","BAD-"+suffix,"processIds",List.of(process.toString(),outside.toString(),sameStationProcess.toString())),authorToken).status()).isEqualTo(409);
-        assertThat(jdbc.queryForObject("select count(*) from styles where style_number=?",Integer.class,"BAD-"+suffix)).isZero();
+        assertThat(call("POST","/api/v1/styles",Map.of("styleNumber","RETURN-"+suffix,"processIds",List.of(process.toString(),outside.toString(),sameStationProcess.toString())),authorToken).status()).isEqualTo(200);
+        UUID returnedStyle=jdbc.queryForObject("select id from styles where style_number=?",UUID.class,"RETURN-"+suffix);
+        Reply returnedRoute=call("GET","/api/v1/styles/"+returnedStyle+"/derived-route",null,authorToken);
+        assertThat(returnedRoute.status()).as(returnedRoute.body().toString()).isEqualTo(200);
+        assertThat(returnedRoute.body().size()).isEqualTo(3);
         assertThat(call("PUT","/api/v1/users/"+userId+"/roles",Map.of("role","PROCESS_MANAGER"),admin).status()).isEqualTo(200);
         assertThat(call("DELETE","/api/v1/access-roles/"+code,null,admin).status()).isEqualTo(200);
         assertThat(call("PUT","/api/v1/users/"+userId+"/roles",Map.of("role",code),admin).status()).isEqualTo(404);
-        assertThat(call("GET","/api/v1/auth/me",null,token).status()).isEqualTo(403);
+        assertThat(call("GET","/api/v1/auth/me",null,token).status()).isEqualTo(401);
     }
 
     @Test void v6PreservesStationZeroUsersAndReplacesTheirAccess(){
@@ -1770,11 +1932,18 @@ class PostgresWorkflowIntegrationTest {
         assertThat(call("POST","/api/v1/auth/login",Map.of("username","sup-"+suffix,"password","1234","clientType","PC"),null).status()).isEqualTo(200);
         String sup=login("sup-"+suffix,"PAD");assertThat(call("GET","/api/v1/stations/"+station,null,sup).status()).isEqualTo(403);
         assertThat(call("GET","/api/v1/stations/%"+Integer.toHexString(station.charAt(0))+station.substring(1),null,sup).status()).isEqualTo(403);
-        // Role permission edits are effective for an already-issued token.
+        // Role permission edits invalidate existing sessions; new login loads the current grants.
         var permissions=Set.of("OPERATE","QC","REPORTS","TRANSPORT","READ");
-        assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",List.of("READ")),admin).status()).isEqualTo(200);
-        assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(403);
-        assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",permissions),admin).status()).isEqualTo(200);
+        try {
+            assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",List.of("READ")),admin).status()).isEqualTo(200);
+            assertThat(call("GET","/api/v1/dashboard",null,pm).body().path("code").asText()).isEqualTo("ACCESS_CHANGED");
+            pm=login(username,"PAD");
+            assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(403);
+        } finally {
+            assertThat(call("PUT","/api/v1/access-roles/PROCESS_MANAGER",Map.of("pcAccess",true,"padAccess",true,"permissions",permissions),admin).status()).isEqualTo(200);
+        }
+        assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(401);
+        pm=login(username,"PAD");
         assertThat(call("GET","/api/v1/dashboard",null,pm).status()).isEqualTo(200);
         assertThat(call("GET","/api/v1/sync/bootstrap",null,pm).body().get("processAssignments").size()).isEqualTo(2);
         assertThat(call("GET","/api/v1/sync/changes?since=2020-01-01T00:00:00Z",null,pm).status()).isEqualTo(200);
@@ -1840,6 +2009,7 @@ class PostgresWorkflowIntegrationTest {
     @Test void offlineEventsEnforceScansAndCommitIdempotently()throws Exception{
         String admin=login("admin","PC"),suffix=UUID.randomUUID().toString().substring(0,8),uid="OFF-"+suffix.toUpperCase();
         assertThat(call("POST","/api/v1/nfc-tags",Map.of("name","Offline process","uid",uid),admin).status()).isEqualTo(200);
+
         Reply process=call("POST","/api/v1/processes",Map.of("code","OFF-"+suffix,"name","Offline work","stationReference","OFF-"+suffix,"nfcMode","PROCESS","nfcUid",uid,"quality",false),admin);
         assertThat(process.status()).as(process.body().toString()).isEqualTo(200);
         UUID actor=jdbc.queryForObject("select id from users where username='admin'",UUID.class),processId=UUID.fromString(process.body().get("id").asText());
@@ -1870,6 +2040,8 @@ class PostgresWorkflowIntegrationTest {
             assertThat(tag.status()).as(tag.body().toString()).isEqualTo(200);
             assertThat(tag.body().get("status").asText()).isEqualTo("ACTIVE");assertThat(tag.body().get("assigned").asBoolean()).isFalse();tags.add(tag.body().get("id").asText());
         }
+
+
         var processBody=new LinkedHashMap<String,Object>();processBody.put("name","Mock process "+suffix);processBody.put("description","Mock description");processBody.put("stationNumber","MOCK-"+suffix);processBody.put("mode","process");processBody.put("processTag",uids[0]);processBody.put("deviceCount",0);
         Reply process=call("POST","/api/v1/processes",processBody,admin);assertThat(process.status()).as(process.body().toString()).isEqualTo(200);
         String processId=process.body().get("id").asText(),code=process.body().get("code").asText(),oldStation=process.body().get("station_id").asText();assertThat(code).startsWith("P-");
@@ -1883,6 +2055,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(changedPin.status()).isEqualTo(200);
         pm=changedPin.body().path("authentication").path("accessToken").asText();
         processBody.put("stationNumber","MOVED-"+suffix);processBody.put("name","Edited mock process");
+
         Reply moved=call("PUT","/api/v1/processes/"+processId,processBody,admin);assertThat(moved.status()).as(moved.body().toString()).isEqualTo(200);
         assertThat(moved.body().get("code").asText()).isEqualTo(code);String station=moved.body().get("station_id").asText();assertThat(station).isNotEqualTo(oldStation);
         Reply me=call("GET","/api/v1/auth/me",null,pm);assertThat(me.body().get("processAssignments").get(0).get("stationNumber").asText()).isEqualTo("MOVED-"+suffix);
@@ -1895,7 +2068,7 @@ class PostgresWorkflowIntegrationTest {
         String deviceProcessId=deviceProcess.body().get("id").asText();
         var assigned=List.of(Map.of("processId",processId,"activeOnShift",true),Map.of("processId",deviceProcessId,"activeOnShift",false));
         assertThat(call("PUT","/api/v1/users/"+userId+"/assignments",Map.of("processAssignments",assigned),admin).status()).isEqualTo(200);
-        assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",uids[1]),pm).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/nfc/resolve",Map.of("uid",uids[1]),pm).status()).isEqualTo(200); // Assignment itself grants access; shift flags are compatibility-only.
         assigned=List.of(Map.of("processId",processId,"activeOnShift",true),Map.of("processId",deviceProcessId,"activeOnShift",true));
         assertThat(call("PUT","/api/v1/users/"+userId+"/assignments",Map.of("processAssignments",assigned),admin).status()).isEqualTo(200);
         Reply scan=call("POST","/api/v1/nfc/resolve",Map.of("uid",uids[1]),pm);assertThat(scan.status()).as(scan.body().toString()).isEqualTo(200);assertThat(scan.body().get("processId").asText()).isEqualTo(deviceProcessId);assertThat(scan.body().get("stationId").asText()).isEqualTo(station);
@@ -1928,7 +2101,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("select to_regclass('public.user_station_assignments') is null",Boolean.class)).isTrue();
     }
 
-    @Test void v5MigratesProcessShiftFlagsAndTagLifecycleWithoutStationAssignments(){
+    @Test void v23PreservesSpecificAssignmentsAndKeepsShiftFlagsAlwaysOn(){
         String schema="assignment_"+UUID.randomUUID().toString().replace("-","");
         Flyway.configure().dataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword()).schemas(schema).defaultSchema(schema).target("4").load().migrate();
         var ds=new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword());JdbcTemplate old=new JdbcTemplate(ds);
@@ -1940,8 +2113,9 @@ class PostgresWorkflowIntegrationTest {
         for(UUID process:List.of(p1,p2,p3))old.update("insert into user_process_assignments(user_id,process_id) values (?,?)",user,process);
         old.update("insert into nfc_tags(id,uid,name,active,enabled) values (?,'ACTIVE-UID','Active tag',false,true),(?,'DELETED-UID','Deleted tag',false,false)",UUID.randomUUID(),UUID.randomUUID());
         Flyway.configure().dataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword()).schemas(schema).defaultSchema(schema).load().migrate();
-        assertThat(old.queryForObject("select count(*) from user_process_assignments where active_on_shift",Integer.class)).isEqualTo(2);
-        assertThat(old.queryForObject("select active_on_shift from user_process_assignments where process_id=?",Boolean.class,p3)).isFalse();
+        assertThat(old.queryForObject("select count(*) from user_process_assignments where active_on_shift",Integer.class)).isEqualTo(3);
+        assertThat(old.queryForObject("select active_on_shift from user_process_assignments where process_id=?",Boolean.class,p3)).isTrue();
+        assertThat(old.queryForObject("select count(*) from user_station_grants",Integer.class)).isEqualTo(2);
         assertThat(old.queryForObject("select to_regclass(?) is null",Boolean.class,schema+".user_station_assignments")).isTrue();
         assertThat(old.queryForObject("select status from nfc_tags where uid='ACTIVE-UID'",String.class)).isEqualTo("ACTIVE");
         assertThat(old.queryForObject("select status from nfc_tags where uid='DELETED-UID'",String.class)).isEqualTo("DELETED");
@@ -1975,7 +2149,7 @@ class PostgresWorkflowIntegrationTest {
             }
             for(String file:List.of("V12__reports_and_analysis.sql","V13__demo_role_access.sql")) {
                 try(var original=getClass().getResourceAsStream("/db/deployed-v13/"+file)) {
-                    Files.copy(java.util.Objects.requireNonNull(original),historical.resolve(file));
+                    Files.copy(Objects.requireNonNull(original),historical.resolve(file));
                 }
             }
             for(String deployed:List.of("12","13","14","17")) {
@@ -1997,7 +2171,7 @@ class PostgresWorkflowIntegrationTest {
                 assertThat(old.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
                 assertThat(old.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
-                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("23");
+                assertThat(old.queryForObject("select version from flyway_schema_history where success order by installed_rank desc limit 1",String.class)).isEqualTo("31");
                 assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('15','16')",Integer.class)).isZero();
                 assertThat(old.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
                 assertThat(old.queryForList("select module_key from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR')",String.class)).contains("tags","trolleys");
@@ -2025,11 +2199,11 @@ class PostgresWorkflowIntegrationTest {
             var before=old.queryForList("select version,description,script,checksum from flyway_schema_history where version::integer<=16 order by installed_rank");
             old.update("update report_categories set display_name='Existing factory report' where report_key='style-lot-production'");
             var flyway=Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load();
-            com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy.migrate(flyway);
+            LegacyFlywayMigrationStrategy.migrate(flyway);
             assertThat(old.queryForList("select version,description,script,checksum from flyway_schema_history where version::integer<=16 order by installed_rank")).isEqualTo(before);
             assertThat(old.queryForObject("select display_name from report_categories where report_key='style-lot-production'",String.class)).isEqualTo("Existing factory report");
             assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('17','18') and success",Integer.class)).isEqualTo(2);
-            com.yesbee.nwtrack.config.LegacyFlywayMigrationStrategy.migrate(flyway);
+            LegacyFlywayMigrationStrategy.migrate(flyway);
             assertThat(old.queryForObject("select count(*) from flyway_schema_history where version in ('17','18')",Integer.class)).isEqualTo(2);
         } finally {
             try(var files=Files.list(historical)) { for(Path file:files.toList()) Files.delete(file); }
@@ -2039,16 +2213,16 @@ class PostgresWorkflowIntegrationTest {
 
     @Test void preservesDeployedReportHistoryWhenApplyingForwardPadAndTagGrants(){
         String schema="station_upgrade_"+UUID.randomUUID().toString().replace("-","");
-        var source=new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
-        org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
-        var upgraded=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+        var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("14").load().migrate();
+        var upgraded=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
         assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='12'",Integer.class)).isEqualTo(-227705213);
         assertThat(upgraded.queryForObject("select checksum from flyway_schema_history where version='13'",Integer.class)).isEqualTo(-1287869902);
         upgraded.update("update roles set pad_access=false where code='STYLE_CONFIGURATOR'");
         upgraded.update("delete from role_modules where role_id=(select id from roles where code='STYLE_CONFIGURATOR') and module_key in ('tags','trolleys')");
         upgraded.update("insert into app_modules(key,name) values ('factory_custom','Factory custom module')");
         upgraded.update("insert into role_modules(role_id,module_key) select id,'factory_custom' from roles where code='STYLE_CONFIGURATOR'");
-        org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
         assertThat(upgraded.queryForObject("select count(*) from report_categories",Integer.class)).isEqualTo(8);
         assertThat(upgraded.queryForObject("select count(*) from role_modules rm join roles r on r.id=rm.role_id where r.code='STYLE_CONFIGURATOR' and rm.module_key in ('tags','trolleys')",Integer.class)).isEqualTo(2);
         assertThat(upgraded.queryForObject("select pad_access from roles where code='STYLE_CONFIGURATOR'",Boolean.class)).isTrue();
@@ -2060,8 +2234,7 @@ class PostgresWorkflowIntegrationTest {
     @Test void migrationsBootstrapAdminAndCreateFrozenLotRoute()throws Exception{
         assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success",Integer.class)).isGreaterThanOrEqualTo(2);
         UUID actor=jdbc.queryForObject("select id from users where username='admin'",UUID.class);
-        UUID station=UUID.randomUUID(),qcStation=UUID.randomUUID(),p1=UUID.randomUUID(),p2=UUID.randomUUID();
-        jdbc.update("insert into stations(id,code,name,station_type,is_station_zero) values (?,'S0','Station 0','PRODUCTION',true)",station);
+        UUID station=givenStationZero(),qcStation=UUID.randomUUID(),p1=UUID.randomUUID(),p2=UUID.randomUUID();
         jdbc.update("insert into stations(id,code,name,station_type,is_qc) values (?,'QC','Quality Control','QC',true)",qcStation);
         jdbc.update("insert into processes(id,code,name,station_id) values (?,'P1','Preparation',?)",p1,station);
         jdbc.update("insert into processes(id,code,name,station_id) values (?,'P2','Inspection',?)",p2,qcStation);
@@ -2089,7 +2262,7 @@ class PostgresWorkflowIntegrationTest {
         assertThat(firstDispatch.get("nextStepSequence")).isEqualTo(2);
         assertThat(firstDispatch.get("nextProcessId")).isEqualTo(p2);
         assertThat(firstDispatch).containsKeys("currentLocationType", "currentLocationId", "createdAt", "completedAt", "version");
-        var incoming=operationsController.incoming(station).items().stream()
+        var incoming=incomingAsAdmin(station).items().stream()
                 .filter(row->lot.equals(row.get("lot_id"))).findFirst().orElseThrow();
         assertThat(((Number)incoming.get("progress_percent")).doubleValue()).isEqualTo(0.0);
         assertThat(incoming.get("current_process_id")).isEqualTo(p1);
@@ -2121,11 +2294,11 @@ class PostgresWorkflowIntegrationTest {
             assertThat(payload.get("currentProcessId").asText()).isEqualTo(p2.toString());
             assertThat(payload.get("currentStepSequence").asInt()).isEqualTo(2);
         }
-        var message=org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
-        new com.yesbee.nwtrack.notification.NotificationService(jdbc,json,message).lotUpdated(lot);
-        var sent=org.mockito.ArgumentCaptor.forClass(Object.class);
-        org.mockito.Mockito.verify(message,org.mockito.Mockito.times(2)).convertAndSendToUser(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq("/queue/events"),sent.capture());
-        for(Object body:sent.getAllValues()){java.util.Map<?,?> payload=(java.util.Map<?,?>)body;assertThat(payload.get("destinationStationId")).isEqualTo(qcStation.toString());assertThat(payload.get("destinationStation")).isEqualTo("QC");}
+        var message=Mockito.mock(SimpMessagingTemplate.class);
+        new NotificationService(jdbc,json,message).lotUpdated(lot);
+        var sent=ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(message,Mockito.times(2)).convertAndSendToUser(ArgumentMatchers.anyString(),ArgumentMatchers.eq("/queue/events"),sent.capture());
+        for(Object body:sent.getAllValues()){Map<?,?> payload=(Map<?,?>)body;assertThat(payload.get("destinationStationId")).isEqualTo(qcStation.toString());assertThat(payload.get("destinationStation")).isEqualTo("QC");}
         UUID qcVisit=jdbc.queryForObject("select sv.id from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and lr.sequence_no=2",UUID.class,lot);
         UUID qcExecution=jdbc.queryForObject("select id from process_executions where station_visit_id=?",UUID.class,qcVisit);
         nfc.registerAndAssign("PROC-P2-IT","PROCESS",p2,actor,"integration test");
@@ -2137,5 +2310,326 @@ class PostgresWorkflowIntegrationTest {
         assertThat(revision.affectedLots()).isEqualTo(1);
         assertThat(jdbc.queryForObject("select quantity from lots where id=?",Integer.class,pendingLot)).isEqualTo(30);
         assertThat(jdbc.queryForObject("select original_quantity from lots where id=?",Integer.class,pendingLot)).isEqualTo(25);
+    }
+    private Reply confirmRemoval(UUID lot,UUID resource,String token)throws Exception{
+        var state=call("GET","/api/v1/lots/"+lot+"/administration",null,token);
+        assertThat(state.status()).as(state.body().toString()).isEqualTo(200);
+        return call("POST","/api/v1/lots/"+lot+"/confirm-removal",Map.of("resourceIds",List.of(resource),"version",state.body().path("lotVersion").asLong(),"reason","Garments physically removed"),token);
+    }
+    private Reply resumeProduction(UUID lot,String token)throws Exception{
+        var state=call("GET","/api/v1/lots/"+lot+"/administration",null,token);
+        assertThat(state.status()).as(state.body().toString()).isEqualTo(200);
+        var quantity=jdbc.queryForObject("select quantity from lots where id=?",BigDecimal.class,lot);
+        var body=new HashMap<String,Object>();body.put("version",state.body().path("lotVersion").asLong());body.put("styleVersion",state.body().path("styleVersion").asLong());body.put("quantity",quantity);body.put("confirmed",true);body.put("reason","Order restarted after review");
+        return call("POST","/api/v1/lots/"+lot+"/resume-production",body,token);
+    }
+    @Test void resumeRequiresExplicitVerificationAndAuditsServerRecordedTrolley()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");production.cancelLot(f.lot(),"Hold",f.actor());
+        var preview=call("GET","/api/v1/lots/"+f.lot()+"/administration",null,admin).body();
+        assertThat(preview.path("recordedLocation").path("id").asText()).isEqualTo(f.trolley().toString());
+        var body=new HashMap<String,Object>();body.put("version",preview.path("lotVersion").asLong());body.put("styleVersion",preview.path("styleVersion").asLong());body.put("quantity",10);body.put("reason","Restart");
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/resume-production",body,admin).status()).isEqualTo(400);
+        body.put("confirmed",false);
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/resume-production",body,admin).status()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("CANCELLED");
+        assertThat(resumeProduction(f.lot(),admin).status()).isEqualTo(200);
+        var detail=json.readTree(jdbc.queryForObject("select detail::text from lot_journey_events where lot_id=? and event_type='PRODUCTION_RESUMED'",String.class,f.lot()));
+        assertThat(detail.path("locationConfirmed").asBoolean()).isTrue();
+        assertThat(detail.path("recordedLocation").path("id").asText()).isEqualTo(f.trolley().toString());
+        assertThat(detail.path("recordedLocation").path("type").asText()).isEqualTo("TROLLEY");
+    }
+    @Test void cancelledLotWithMissingAllocationCannotResumeOnStaleLocation()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");production.cancelLot(f.lot(),"Hold",f.actor());
+        jdbc.update("update lot_trolley_assignments set released_at=now() where lot_id=?",f.lot());
+        assertThat(resumeProduction(f.lot(),admin).status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("CANCELLED");
+    }
+    @Test void cancelledStoredLotRetainsStorageAndResumesSameLotWithOriginalQuantityAndHistory()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");UUID unit=givenStorageUnit(f.actor());
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.STORAGE,null,unit));
+        production.updateLotQuantity(f.lot(),9,"Correction",f.actor());
+        String number=jdbc.queryForObject("select lot_number from lots where id=?",String.class,f.lot());
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/cancel",Map.of("reason","Order on hold"),admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select count(*) from storage_occupancies where lot_id=? and retrieved_at is null",Integer.class,f.lot())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("SUSPENDED");
+        assertThatThrownBy(()->operations.retrieveStorage(unit,f.lot(),givenTrolley(),f.actor())).isInstanceOf(BusinessRuleException.class);
+        var resumed=resumeProduction(f.lot(),admin);assertThat(resumed.status()).as(resumed.body().toString()).isEqualTo(200);
+        assertThat(resumed.body().path("status").asText()).isEqualTo("IN_STORAGE");assertThat(resumed.body().path("lot_number").asText()).isEqualTo(number);
+        assertThat(resumed.body().path("quantity").asInt()).isEqualTo(9);assertThat(resumed.body().path("original_quantity").asInt()).isEqualTo(10);
+        assertThat(jdbc.queryForObject("select count(*) from lot_quantity_changes where lot_id=?",Integer.class,f.lot())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from lot_cancellations where lot_id=? and resumed_at is not null",Integer.class,f.lot())).isEqualTo(1);
+    }
+    @Test void cancelledRemovedStorageLotCannotResumeWithoutRecordedLocationAndKeepsCompletedWork()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");UUID unit=givenStorageUnit(f.actor());
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.STORAGE,null,unit));
+        jdbc.update("update process_executions set status='COMPLETED',completed_at=now() where id=?",f.execution());
+        production.cancelLot(f.lot(),"Removed",f.actor());
+        assertThat(confirmRemoval(f.lot(),unit,admin).status()).isEqualTo(200);
+        var state=call("GET","/api/v1/lots/"+f.lot()+"/administration",null,admin);
+        assertThat(state.body().path("recordedLocation").path("known").asBoolean()).isFalse();
+        assertThat(state.body().path("resumeBlockedReason").asText()).contains("physical location");
+        var resumed=resumeProduction(f.lot(),admin);assertThat(resumed.status()).as(resumed.body().toString()).isEqualTo(409);
+        assertThat(resumed.body().path("code").asText()).isEqualTo("PHYSICAL_LOCATION_UNKNOWN");
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select count(*) from storage_occupancies where lot_id=? and retrieved_at is null",Integer.class,f.lot())).isZero();
+    }
+    @Test void cancelledProcessingKeepsMachineReservedAndResumesPausedUntilOperatorActs()throws Exception{
+        var f=givenDispatchedLot("DEVICES");String admin=login("admin","PC");UUID machine=UUID.randomUUID();
+        jdbc.update("insert into machines(id,station_id,process_id,name,machine_type) values (?,?,?,?,?)",machine,f.station(),f.process(),"Cancellation machine","GENERAL");
+        nfc.registerAndAssign("CANCEL-TAG-"+machine,"MACHINE",machine,f.actor(),"Machine");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,null,List.of("CANCEL-TAG-"+machine),f.actor());
+        production.cancelLot(f.lot(),"Hold",f.actor());
+        assertThat(jdbc.queryForObject("select status from machines where id=?",String.class,machine)).isEqualTo("IN_USE");
+        assertThatThrownBy(()->machines.transition(f.execution(),"resume",null,null,List.of(),f.actor())).isInstanceOf(BusinessRuleException.class);
+        assertThat(resumeProduction(f.lot(),admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("PAUSED");
+        machines.transition(f.execution(),"resume",null,null,List.of(),f.actor());
+        production.cancelLot(f.lot(),"Remove machine",f.actor());
+        assertThat(confirmRemoval(f.lot(),machine,admin).status()).isEqualTo(200);
+        assertThat(resumeProduction(f.lot(),admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("select status from machines where id=?",String.class,machine)).isEqualTo("AVAILABLE");
+    }
+    @Test void cancelledTransitCanResumeOnItsRecordedTrolleyButCannotResumeAfterRemoval()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");production.cancelLot(f.lot(),"Transit hold",f.actor());
+        assertThatThrownBy(()->operations.dispatch(f.lot(),f.actor())).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(()->placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null))).isInstanceOf(BusinessRuleException.class);
+        assertThat(resumeProduction(f.lot(),admin).body().path("status").asText()).isEqualTo("DISPATCHED");
+        production.cancelLot(f.lot(),"Return to preparation",f.actor());assertThat(confirmRemoval(f.lot(),f.trolley(),admin).status()).isEqualTo(200);
+        var resumed=resumeProduction(f.lot(),admin);assertThat(resumed.status()).as(resumed.body().toString()).isEqualTo(409);
+        assertThat(resumed.body().path("code").asText()).isEqualTo("PHYSICAL_LOCATION_UNKNOWN");
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("CANCELLED");
+    }
+    @Test void resumeUsesLatestRemainingRecipeAndPreservesCompletedExecutionIdentity()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,f.tag(),List.of(),f.actor());machines.transition(f.execution(),"complete",null,null,List.of(),f.actor());
+        production.cancelLot(f.lot(),"Recipe review",f.actor());
+        revisions.revise(f.style(),null,List.of(f.process(),f.secondProcess(),f.secondProcess()),null,"Repeat remaining process",StyleRevisionService.Scope.UNSTARTED,f.actor(),"PRODUCTION_MANAGER");
+        var state=call("GET","/api/v1/lots/"+f.lot()+"/administration",null,admin);assertThat(state.body().path("routeChanged").asBoolean()).isTrue();assertThat(state.body().path("remainingRoute").size()).isEqualTo(2);
+        var resumed=resumeProduction(f.lot(),admin);assertThat(resumed.status()).as(resumed.body().toString()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select count(*) from process_executions pe join station_visits sv on sv.id=pe.station_visit_id where sv.lot_id=? and pe.status='PENDING'",Integer.class,f.lot())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("select count(*) from lot_route_revisions where lot_id=?",Integer.class,f.lot())).isEqualTo(1);
+    }
+    @Test void manualRemovalRejectsStaleVersionAndForeignResourcesAndPadCannotAdministerLot()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");production.cancelLot(f.lot(),"Hold",f.actor());
+        long version=jdbc.queryForObject("select version from lots where id=?",Long.class,f.lot());
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/confirm-removal",Map.of("resourceIds",List.of(f.trolley()),"version",version-1,"reason","Removed"),admin).status()).isEqualTo(409);
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/confirm-removal",Map.of("resourceIds",List.of(givenTrolley()),"version",version,"reason","Removed"),admin).status()).isEqualTo(409);
+        String pad=login("admin","PAD");
+        assertThat(call("GET","/api/v1/lots/"+f.lot()+"/administration",null,pad).status()).isEqualTo(403);
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/cancel",Map.of("reason","No Portal"),pad).status()).isEqualTo(403);
+        assertThat(jdbc.queryForObject("select status from trolleys where id=?",String.class,f.trolley())).isEqualTo("IN_USE");
+    }
+
+    @Test void resumedChangedRouteDispatchesFromActualSourceToLatestPendingDestination()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,f.tag(),List.of(),f.actor());machines.transition(f.execution(),"complete",null,null,List.of(),f.actor());
+        production.cancelLot(f.lot(),"Different destination",f.actor());
+        UUID station=UUID.randomUUID(),process=UUID.randomUUID();
+        jdbc.update("insert into stations(id,code,name) values (?,?,'Resume destination')",station,"RESUME-S-"+station);
+        jdbc.update("insert into processes(id,station_id,code,name) values (?,?,?,'Resume work')",process,station,"RESUME-P-"+process);
+        revisions.revise(f.style(),null,List.of(f.process(),process),null,"New destination",StyleRevisionService.Scope.UNSTARTED,f.actor(),"PRODUCTION_MANAGER");
+        var resumed=resumeProduction(f.lot(),admin);assertThat(resumed.status()).as(resumed.body().toString()).isEqualTo(200);
+        assertThat(resumed.body().path("status").asText()).isEqualTo("READY_FOR_DISPATCH");
+        assertThat(resumed.body().path("current_route_sequence").asInt()).isEqualTo(1);
+        operations.linkTrolley(f.lot(),givenTrolley(),f.actor());operations.dispatch(f.lot(),f.actor());
+        assertThat(jdbc.queryForObject("select lr.station_id from lot_route_entries lr join lots l on l.id=lr.lot_id where l.id=? and lr.sequence_no=l.current_route_sequence",UUID.class,f.lot())).isEqualTo(station);
+    }
+    @Test void resumedPreparationCanReceiveAnotherRecipeRevisionWithoutDeletingItsCancellationHistory()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");
+        UUID lot=production.createLot(f.style(),10,f.actor());production.cancelLot(lot,"Before loading",f.actor());
+        assertThat(resumeProduction(lot,admin).status()).isEqualTo(200);
+        revisions.revise(f.style(),null,List.of(f.process(),f.secondProcess(),f.secondProcess()),null,"Revised preparation",StyleRevisionService.Scope.UNSTARTED,f.actor(),"PRODUCTION_MANAGER");
+        assertThat(jdbc.queryForObject("select count(*) from lot_cancellations where lot_id=?",Integer.class,lot)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from lot_cancellation_steps cs join lot_cancellations c on c.id=cs.cancellation_id where c.lot_id=?",Integer.class,lot)).isEqualTo(2);
+        assertThat(call("GET","/api/v1/lots/"+lot,null,admin).body().path("preparation_stage").asBoolean()).isTrue();
+        operations.linkTrolley(lot,givenTrolley(),f.actor());operations.dispatch(lot,f.actor());
+        assertThat(call("GET","/api/v1/lots/"+lot,null,admin).body().path("preparation_stage").asBoolean()).isTrue();
+    }
+    private Map<String,Object> durationStep(UUID process,Integer seconds){var result=new HashMap<String,Object>();result.put("processId",process);result.put("targetDurationSeconds",seconds);return result;}
+    private UUID durationStyle(String token,List<Map<String,Object>> steps)throws Exception{
+        Reply created=call("POST","/api/v1/styles",Map.of("styleNumber","DURATION-"+UUID.randomUUID(),"processes",steps,"quantityUnit","PIECES"),token);
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(200);return UUID.fromString(created.body().path("id").asText());
+    }
+    private List<Integer> executionTargets(UUID lot){return jdbc.queryForList("select pe.planned_duration_seconds from process_executions pe join station_visits sv on sv.id=pe.station_visit_id join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and not(pe.status='SKIPPED' and coalesce(pe.reason,'') like 'Superseded by Manager route revision:%') order by lr.sequence_no,pe.sequence_no",Integer.class,lot);}
+    @Test void styleDurationTargetsAreIndependentForStylesAndRepeatedOccurrences()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");
+        UUID first=durationStyle(admin,List.of(durationStep(f.process(),1200),durationStep(f.process(),2100),durationStep(f.secondProcess(),null)));
+        UUID second=durationStyle(admin,List.of(durationStep(f.process(),900)));
+        var route=call("GET","/api/v1/styles/"+first+"/derived-route",null,admin).body().get(0).path("processes");
+        assertThat(route.get(0).path("targetDurationSeconds").asInt()).isEqualTo(1200);assertThat(route.get(1).path("targetDurationSeconds").asInt()).isEqualTo(2100);
+        production.release(first);production.release(second);
+        UUID a=production.createLot(first,10,f.actor()),b=production.createLot(second,10,f.actor());
+        assertThat(executionTargets(a)).containsExactly(1200,2100,null);assertThat(executionTargets(b)).containsExactly(900);
+        jdbc.update("update processes set target_duration_seconds=9999 where id=?",f.process());
+        assertThat(executionTargets(production.createLot(first,10,f.actor()))).containsExactly(1200,2100,null);
+    }
+    @Test void styleDurationDraftEditingClearsAndValidatesEachOccurrenceWithoutChangingProcessMaster()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");UUID style=durationStyle(admin,List.of(durationStep(f.process(),125)));
+        var request=new HashMap<String,Object>();request.put("processes",List.of(durationStep(f.process(),null)));request.put("lotCount",0);
+        assertThat(call("PUT","/api/v1/styles/"+style,request,admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select target_duration_seconds from style_processes where style_id=?",Integer.class,style)).isNull();
+        request.put("processes",List.of(durationStep(f.process(),-1)));assertThat(call("PUT","/api/v1/styles/"+style,request,admin).status()).isEqualTo(400);
+        request.put("processes",List.of(durationStep(f.process(),125)));request.put("processIds",List.of(f.process()));assertThat(call("PUT","/api/v1/styles/"+style,request,admin).status()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("select target_duration_seconds from processes where id=?",Integer.class,f.process())).isNull();
+    }
+    @Test void styleDurationRevisionChangesOnlyUnstartedExecutionTargetsAndPreservesActiveWork()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");UUID style=durationStyle(admin,List.of(durationStep(f.process(),100),durationStep(f.secondProcess(),200)));production.release(style);
+        UUID lot=production.createLot(style,10,f.actor()),visit=jdbc.queryForObject("select id from station_visits where lot_id=?",UUID.class,lot),execution=jdbc.queryForObject("select pe.id from process_executions pe where pe.station_visit_id=? and sequence_no=1",UUID.class,visit);
+        operations.linkTrolley(lot,givenTrolley(),f.actor());operations.dispatch(lot,f.actor());placements.receiveAndPlace(visit,f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,execution,null));machines.transition(execution,"start",null,f.tag(),List.of(),f.actor());
+        var result=call("POST","/api/v1/styles/"+style+"/revisions/in-progress",Map.of("processes",List.of(durationStep(f.process(),300),durationStep(f.secondProcess(),400)),"reason","Updated recipe targets"),admin);
+        assertThat(result.status()).as(result.body().toString()).isEqualTo(200);
+        assertThat(executionTargets(lot)).containsExactly(100,400);assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,execution)).isEqualTo("IN_PROGRESS");
+        assertThat(executionTargets(production.createLot(style,10,f.actor()))).containsExactly(300,400);
+        assertThat(jdbc.queryForObject("select before_snapshot::text from style_revisions where style_id=?",String.class,style)).contains("target_duration_seconds");
+    }
+    @Test void styleDurationResumeAdoptsLatestUnstartedTargetWithoutReplacingTheInterruptedExecution()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");
+        jdbc.update("update style_processes set target_duration_seconds=100 where style_id=?",f.style());
+        jdbc.update("update process_executions set planned_duration_seconds=100 where station_visit_id=?",f.visit());
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));machines.transition(f.execution(),"start",null,f.tag(),List.of(),f.actor());production.cancelLot(f.lot(),"On hold",f.actor());
+        assertThat(call("POST","/api/v1/styles/"+f.style()+"/revisions/unstarted",Map.of("processes",List.of(durationStep(f.process(),300),durationStep(f.secondProcess(),400)),"reason","New timing"),admin).status()).isEqualTo(200);
+        var result=resumeProduction(f.lot(),admin);assertThat(result.status()).as(result.body().toString()).isEqualTo(200);
+        assertThat(executionTargets(f.lot())).containsExactly(100,400);assertThat(jdbc.queryForObject("select status from process_executions where id=?",String.class,f.execution())).isEqualTo("PAUSED");
+    }
+    @Test void styleDurationLegacyIdOnlyClientsKeepExistingOccurrenceTargets()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");UUID style=durationStyle(admin,List.of(durationStep(f.process(),100),durationStep(f.process(),200)));
+        assertThat(call("PUT","/api/v1/styles/"+style,Map.of("processIds",List.of(f.process(),f.process()),"lotCount",0),admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForList("select target_duration_seconds from style_processes where style_id=? order by sequence_no",Integer.class,style)).containsExactly(100,200);
+    }
+    @Test void styleDurationDelayReportUsesTheExecutionSnapshotInsteadOfProcessMaster()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC");
+        jdbc.update("update processes set target_duration_seconds=60 where id=?",f.process());
+        jdbc.update("update process_executions set status='COMPLETED',planned_duration_seconds=1200,started_at=now()-interval '30 minutes',completed_at=now() where id=?",f.execution());
+        String report=jdbc.queryForObject("select id::text from report_categories where report_key='delay-bottleneck'",String.class);
+        String today=LocalDate.now(ZoneId.of("Asia/Kolkata")).toString();
+        var result=download("/api/v1/reports/"+report+"/export",Map.of("format","csv","from",today,"to",today,"lotIds",List.of(f.lot())),admin);
+        assertThat(result.status()).isEqualTo(200);
+        String number=jdbc.queryForObject("select lot_number from lots where id=?",String.class,f.lot());
+        String line=new String(result.body(),java.nio.charset.StandardCharsets.UTF_8).lines().filter(row->row.contains(number)).findFirst().orElseThrow();
+        assertThat(new BigDecimal(line.split(",",-1)[6].replace("\"",""))).isEqualByComparingTo("20");
+    }
+    @Test void styleDurationMigrationCopiesLegacyDefaultsAndPreservesExistingExecutionSnapshots()throws Exception{
+        String schema="duration_upgrade_"+UUID.randomUUID().toString().replace("-","");
+        var source=new DriverManagerDataSource(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+        Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target("29").load().migrate();
+        var old=new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl()+"&currentSchema="+schema,postgres.getUsername(),postgres.getPassword()));
+        UUID station=UUID.randomUUID(),process=UUID.randomUUID(),style=UUID.randomUUID(),lot=UUID.randomUUID(),route=UUID.randomUUID(),visit=UUID.randomUUID(),execution=UUID.randomUUID();
+        old.update("insert into stations(id,code,name) values (?,'DURATION-UPGRADE','Upgrade station')",station);
+        old.update("insert into processes(id,code,name,station_id,target_duration_seconds) values (?,'DURATION-UPGRADE','Upgrade process',?,900)",process,station);
+        old.update("insert into styles(id,style_number,status,quantity_unit) values (?,'DURATION-UPGRADE','RELEASED','PIECES')",style);
+        old.update("insert into style_processes(style_id,process_id,sequence_no) values (?,?,1),(?,?,2)",style,process,style,process);
+        old.update("insert into lots(id,style_id,lot_number,status,quantity,lot_sequence) values (?,?,'DURATION-UPGRADE-1','IN_PROCESS',10,1)",lot,style);
+        old.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no,status) values (?,?,?,1,'RECEIVED')",route,lot,station);
+        old.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'RECEIVED')",visit,lot,route,station);
+        old.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status,started_at) values (?,?,?,1,'IN_PROGRESS',now())",execution,visit,process);
+        old.update("update process_executions set planned_duration_seconds=600 where id=?",execution);
+        var latest=Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load();latest.migrate();latest.validate();
+        assertThat(old.queryForList("select target_duration_seconds from style_processes where style_id=? order by sequence_no",Integer.class,style)).containsExactly(900,900);
+        assertThat(old.queryForObject("select planned_duration_seconds from process_executions where id=?",Integer.class,execution)).isEqualTo(600);
+        UUID next=UUID.randomUUID();old.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status,style_process_sequence,planned_duration_seconds) values (?,?,?,2,'PENDING',2,1500)",next,visit,process);
+        assertThat(old.queryForObject("select planned_duration_seconds from process_executions where id=?",Integer.class,next)).isEqualTo(1500);
+    }
+    @Test void styleConfiguratorCanSaveCanonicalProcessEntriesWithIndependentDurations()throws Exception{
+        var f=givenDispatchedLot("PROCESS");String admin=login("admin","PC"),name="duration-author-"+UUID.randomUUID();
+        var created=call("POST","/api/v1/users",Map.of("username",name,"displayName","Duration author","initialPassword","1234","role","STYLE_CONFIGURATOR"),admin);
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
+        String configurator=login(name,"PC");
+        UUID style=durationStyle(configurator,List.of(durationStep(f.process(),1200),durationStep(f.process(),2100)));
+        assertThat(jdbc.queryForList("select target_duration_seconds from style_processes where style_id=? order by sequence_no",Integer.class,style)).containsExactly(1200,2100);
+        assertThat(jdbc.queryForObject("select created_by from styles where id=?",UUID.class,style)).isEqualTo(jdbc.queryForObject("select id from users where username=?",UUID.class,name));
+        var missing=call("POST","/api/v1/styles",Map.of("styleNumber","EMPTY-"+UUID.randomUUID()),configurator);
+        assertThat(missing.status()).isEqualTo(400);
+        assertThat(missing.body().path("detail").asText()).contains("at least one process");
+    }
+    @Test void padPausedFilterUsesCurrentOwnedProcessBeforeSearchCountsAndPagination()throws Exception{
+        String admin=login("admin","PC");var f=givenDispatchedLot("PROCESS");UUID user=givenAssignedRecipient(f,admin);
+        String manager=login(jdbc.queryForObject("select username from users where id=?",String.class,user),"PAD");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        machines.transition(f.execution(),"start",null,f.tag(),List.of(),f.actor());machines.transition(f.execution(),"pause","Hold",null,List.of(),f.actor());
+        for(int i=0;i<3;i++){
+            UUID lot=production.createLot(f.style(),10,f.actor());
+            jdbc.update("update lots set status='AT_STATION',current_location_type='PROCESS_AREA',current_location_id=? where id=?",f.station(),lot);
+            jdbc.update("update lot_route_entries set status='RECEIVED' where lot_id=?",lot);
+            jdbc.update("update station_visits set status='RECEIVED',received_at=now() where lot_id=?",lot);
+            jdbc.update("update process_executions set status=?,started_at=now() where station_visit_id in(select id from station_visits where lot_id=?) and sequence_no=1",i<2?"PAUSED":"IN_PROGRESS",lot);
+            jdbc.update("update lots set status='WAITING',waiting_started_at=now() where id=?",lot);
+        }
+        String styleName=jdbc.queryForObject("select style_number from styles where id=?",String.class,f.style());
+        String query="/api/v1/notifications?processStatus=PAUSED&status=WAITING,IN_PROCESS,IN_STORAGE,AT_QC&search="+styleName;
+        var first=call("GET",query+"&size=1",null,manager);assertThat(first.status()).as(first.body().toString()).isEqualTo(200);
+        assertThat(first.body().path("totalElements").asInt()).isEqualTo(3);assertThat(first.body().path("items").size()).isEqualTo(1);
+        var last=call("GET",query+"&size=1&page=2",null,manager);assertThat(last.body().path("totalElements").asInt()).isEqualTo(3);
+        assertThat(last.body().path("items").get(0).path("payload").path("lotId").asText()).isNotEqualTo(first.body().path("items").get(0).path("payload").path("lotId").asText());
+        production.cancelLot(f.lot(),"Hold order",f.actor());
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isEqualTo(2);
+        assertThat(resumeProduction(f.lot(),admin).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,f.lot())).isEqualTo("WAITING");
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isEqualTo(3);
+        machines.transition(f.execution(),"resume",null,null,List.of(),f.actor());
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isEqualTo(2);
+        jdbc.update("delete from user_process_assignments where user_id=?",user);
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isZero();
+        assertThat(call("GET","/api/v1/notifications?processStatus=invalid",null,manager).status()).isEqualTo(400);
+    }
+    @Test void padPausedFilterDoesNotMatchAnotherManagersOrFutureVisitPausedProcess()throws Exception{
+        String admin=login("admin","PC");var f=givenDispatchedLot("PROCESS");UUID user=givenAssignedRecipient(f,admin);
+        String manager=login(jdbc.queryForObject("select username from users where id=?",String.class,user),"PAD");
+        placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,f.execution(),null));
+        jdbc.update("update process_executions set status='PAUSED' where station_visit_id=? and process_id=?",f.visit(),f.secondProcess());
+        String query="/api/v1/notifications?processStatus=PAUSED&search="+f.lot();
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isZero();
+        UUID route=UUID.randomUUID(),visit=UUID.randomUUID();
+        jdbc.update("insert into lot_route_entries(id,lot_id,station_id,sequence_no) values (?,?,?,2)",route,f.lot(),f.station());
+        jdbc.update("insert into station_visits(id,lot_id,lot_route_entry_id,station_id,status) values (?,?,?,?,'EXPECTED')",visit,f.lot(),route,f.station());
+        jdbc.update("insert into process_executions(id,station_visit_id,process_id,sequence_no,status) values (?,?,?,1,'PAUSED')",UUID.randomUUID(),visit,f.process());
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isZero();
+    }
+    @Test void padCancelledLotsRemainVisibleForNewCurrentAssignmentsAndExcludeUnvisitedStations()throws Exception{
+        String admin=login("admin","PC");var f=givenDispatchedLot("PROCESS");var future=givenDispatchedLot("PROCESS");
+        UUID style=production.createConfiguredStyle("CANCEL-VIEW-"+UUID.randomUUID(),null,f.actor(),List.of(f.process(),future.process()));production.release(style);
+        UUID lot=production.createLot(style,10,f.actor()),trolley=givenTrolley();
+        operations.linkTrolley(lot,trolley,f.actor());operations.dispatch(lot,f.actor());
+        UUID visit=jdbc.queryForObject("select sv.id from station_visits sv join lot_route_entries lr on lr.id=sv.lot_route_entry_id where sv.lot_id=? and lr.sequence_no=1",UUID.class,lot);
+        UUID execution=jdbc.queryForObject("select id from process_executions where station_visit_id=?",UUID.class,visit);
+        placements.receiveAndPlace(visit,f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.PROCESS_AREA,execution,null));
+        machines.transition(execution,"start",null,f.tag(),List.of(),f.actor());machines.transition(execution,"complete",null,null,List.of(),f.actor());
+        assertThat(jdbc.queryForObject("select status from lots where id=?",String.class,lot)).isEqualTo("READY_FOR_DISPATCH");
+        production.cancelLot(lot,"Customer order withdrawn",f.actor());
+        UUID currentUser=givenAssignedRecipient(f,admin),futureUser=givenAssignedRecipient(future,admin);
+        String current=login(jdbc.queryForObject("select username from users where id=?",String.class,currentUser),"PAD");
+        String next=login(jdbc.queryForObject("select username from users where id=?",String.class,futureUser),"PAD");
+        String query="/api/v1/notifications?status=CANCELLED&search="+lot;
+        var visible=call("GET",query,null,current);assertThat(visible.status()).as(visible.body().toString()).isEqualTo(200);
+        assertThat(visible.body().path("totalElements").asInt()).isEqualTo(1);
+        assertThat(visible.body().path("items").get(0).path("payload").path("cancellationReason").asText()).isEqualTo("Customer order withdrawn");
+        assertThat(visible.body().path("items").get(0).path("payload").path("processExecutions").get(0).path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select count(*) from notifications where recipient_user_id=? and payload->>'lotId'=?",Integer.class,currentUser,lot.toString())).isZero();
+        // Even a historical delivery cannot expose another station's current cancelled lot.
+        jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'INCOMING_LOT',?::jsonb)",UUID.randomUUID(),futureUser,json.writeValueAsString(Map.of("lotId",lot)));
+        assertThat(call("GET",query,null,next).body().path("totalElements").asInt()).isZero();
+        UUID ready=production.createLot(style,10,f.actor());production.cancelLot(ready,"Never dispatched",f.actor());
+        jdbc.update("insert into notifications(id,recipient_user_id,event_type,payload) values (?,?,'INCOMING_LOT',?::jsonb)",UUID.randomUUID(),currentUser,json.writeValueAsString(Map.of("lotId",ready)));
+        assertThat(call("GET","/api/v1/notifications?status=CANCELLED&search="+ready,null,current).body().path("totalElements").asInt()).isZero();
+        jdbc.update("delete from user_process_assignments where user_id=?",currentUser);
+        assertThat(call("GET",query,null,current).body().path("totalElements").asInt()).isZero();
+    }
+    @Test void padCancelledStoredLotsRetainResourcesAndReturnToNormalFeedAfterPortalResume()throws Exception{
+        String admin=login("admin","PC");var f=givenDispatchedLot("PROCESS");UUID user=givenAssignedRecipient(f,admin);
+        String manager=login(jdbc.queryForObject("select username from users where id=?",String.class,user),"PAD");
+        UUID storage=givenStorageUnit(f.actor());placements.receiveAndPlace(f.visit(),f.actor(),new PlacementService.PlacementCommand(PlacementService.DestinationType.STORAGE,null,storage));production.cancelLot(f.lot(),"Stock review",f.actor());
+        String query="/api/v1/notifications?status=CANCELLED&search="+f.lot();
+        var result=call("GET",query,null,manager);assertThat(result.status()).isEqualTo(200);assertThat(result.body().path("totalElements").asInt()).isEqualTo(1);
+        assertThat(result.body().path("items").get(0).path("payload").path("currentLocationType").asText()).isEqualTo("STORAGE");
+        assertThat(jdbc.queryForObject("select count(*) from storage_occupancies where lot_id=? and retrieved_at is null",Integer.class,f.lot())).isEqualTo(1);
+        assertThat(call("POST","/api/v1/lots/"+f.lot()+"/resume-production",Map.of(),manager).status()).isEqualTo(403);
+        assertThat(resumeProduction(f.lot(),admin).status()).isEqualTo(200);
+        assertThat(call("GET",query,null,manager).body().path("totalElements").asInt()).isZero();
+        assertThat(call("GET","/api/v1/notifications?status=IN_STORAGE&search="+f.lot(),null,manager).body().path("totalElements").asInt()).isEqualTo(1);
     }
 }

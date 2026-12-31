@@ -417,7 +417,7 @@ Responses/list records expose id, style_number, description, status, released_at
 | `#closeStyleBtn`, `#cancelStyleBtn` | Discard draft; no write |
 | `#styleSearch` | Local filter of style_number/description; client search unavailable |
 
-GET `/api/v1/styles/{id}/derived-route` returns `[{sequence,stationId,stationCode,processes:[{processId,processCode,sequence,stationId,stationCode}]}]`. Flatten by route sequence then process sequence to fill steps; join processId with lookup name. Adjacent processes on the same station group together. A,A,B is allowed; A,B,A returns REPEATED_STATION_NOT_ALLOWED. Avoid duplicate process UUIDs.
+GET `/api/v1/styles/{id}/derived-route` returns `[{sequence,stationId,stationCode,processes:[{processId,processCode,sequence,stationId,stationCode}]}]`. Flatten by route sequence then process sequence to fill steps; join processId with lookup name. Repeated process UUIDs are separate ordered occurrences; preserve them in `processIds` when creating, editing, or revising a style. Adjacent processes at the same station share a visit. Returning to an earlier station is allowed: Washing(A), Drying(B), Washing(A) produces three separate ordered visits, each with its own process executions. Use route sequence and visit/execution IDs to distinguish occurrences; do not deduplicate by station or process ID.
 
 For existing style-management users only, PUT `/api/v1/styles/{id}/processes` takes a **raw UUID array**, replaces DRAFT process selection and returns the route. This legacy path is not atomic with metadata creation and can commit selection before subsequent route derivation fails; prefer the atomic POST for all new styles. An incomplete legacy draft may return STYLE_PROCESS_REQUIRED when reading its route.
 

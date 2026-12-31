@@ -16,9 +16,17 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import com.yesbee.nwtrack.auth.AccessChangedException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ProblemDetail uploadTooLarge(MaxUploadSizeExceededException ex) {
+        ProblemDetail detail=ProblemDetail.forStatusAndDetail(HttpStatus.PAYLOAD_TOO_LARGE,"The Excel file must be no larger than 500 MB.");
+        detail.setProperty("code","IMPORT_FILE_TOO_LARGE");return detail;
+    }
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail unreadableJson(HttpMessageNotReadableException ex) {
         ProblemDetail detail=ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,"Request body contains invalid JSON or an invalid field type.");
@@ -45,7 +53,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(AuthenticationException.class)
     ProblemDetail unauthorized(AuthenticationException ex) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
-        detail.setTitle("Authentication failed"); detail.setProperty("code", "AUTHENTICATION_FAILED"); return detail;
+        detail.setTitle("Authentication failed"); detail.setProperty("code", ex instanceof DisabledException ? "ACCOUNT_DEACTIVATED" : ex instanceof AccessChangedException ? "ACCESS_CHANGED" : "AUTHENTICATION_FAILED"); return detail;
     }
     @ExceptionHandler(BusinessRuleException.class)
     ProblemDetail businessRule(BusinessRuleException ex, HttpServletRequest request) {

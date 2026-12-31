@@ -50,6 +50,7 @@ services:
     volumes:
       - ./logs/api:/var/log/nwtrack
       - nwtrack-style-files:/var/lib/nwtrack/style-files
+      - nwtrack-imports:/var/lib/nwtrack-imports
     expose: ["8080"]
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/actuator/health | grep -q UP"]
@@ -125,6 +126,7 @@ services:
 volumes:
   nwtrack-db:
   nwtrack-style-files:
+  nwtrack-imports:
 
 networks:
   backend:

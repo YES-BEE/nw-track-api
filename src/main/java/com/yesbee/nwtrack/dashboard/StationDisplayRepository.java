@@ -69,17 +69,24 @@ public class StationDisplayRepository {
     }
 
     Summary summary(UUID station, UUID style, OffsetDateTime snapshot) {
+        var totals=queries.query(source()+"""
+            select quantity_unit,coalesce(sum(quantity),0) target,
+              coalesce(sum(quantity) filter(where station_outcome='COMPLETED'),0) completed,
+              coalesce(sum(quantity) filter(where station_outcome='SKIPPED'),0) skipped,
+              coalesce(sum(quantity) filter(where station_outcome='PENDING'),0) pending
+            from eligible group by quantity_unit order by quantity_unit nulls last
+            """,parameters(station,style,snapshot),(rs,row)->new UnitTotal(rs.getString("quantity_unit"),rs.getBigDecimal("target"),rs.getBigDecimal("completed"),rs.getBigDecimal("skipped"),rs.getBigDecimal("pending")));
         return queries.queryForObject(source() + """
-            select coalesce(sum(quantity),0)::bigint target,
-              coalesce(sum(quantity) filter(where station_outcome='COMPLETED'),0)::bigint completed,
-              coalesce(sum(quantity) filter(where station_outcome='SKIPPED'),0)::bigint skipped,
-              coalesce(sum(quantity) filter(where station_outcome='PENDING'),0)::bigint pending,
+            select coalesce(sum(quantity),0) target,
+              coalesce(sum(quantity) filter(where station_outcome='COMPLETED'),0) completed,
+              coalesce(sum(quantity) filter(where station_outcome='SKIPPED'),0) skipped,
+              coalesce(sum(quantity) filter(where station_outcome='PENDING'),0) pending,
               count(*) filter(where quantity is null) unknown_quantity,
               count(*) filter(where queue='CURRENT' and process_status='IN_PROGRESS' and current_location_type<>'STORAGE') in_process,
               count(*) filter(where %s) delayed from eligible
             """.formatted(DELAYED), parameters(station, style, snapshot), (rs, row) ->
-                new Summary(rs.getLong("target"), rs.getLong("completed"), rs.getLong("skipped"),
-                        rs.getLong("pending"), rs.getLong("unknown_quantity"), rs.getLong("in_process"), rs.getLong("delayed")));
+                new Summary(totals.size()>1?null:rs.getBigDecimal("target"), totals.size()>1?null:rs.getBigDecimal("completed"), totals.size()>1?null:rs.getBigDecimal("skipped"),
+                        totals.size()>1?null:rs.getBigDecimal("pending"), rs.getLong("unknown_quantity"), rs.getLong("in_process"), rs.getLong("delayed"),totals));
     }
 
     Alerts alerts(UUID station, UUID style, OffsetDateTime snapshot, long total) {
@@ -126,7 +133,7 @@ public class StationDisplayRepository {
         Long waiting = waitingSince == null ? null : Math.max(0, Duration.between(waitingSince, snapshot).getSeconds());
         UUID execution = rs.getObject("execution_id", UUID.class);
         return new Lot(rs.getObject("id", UUID.class), rs.getObject("visit_id", UUID.class), rs.getString("lot_number"),
-                rs.getObject("style_id", UUID.class), rs.getString("style_number"), rs.getObject("quantity", Integer.class),
+                rs.getObject("style_id", UUID.class), rs.getString("style_number"), rs.getBigDecimal("quantity"), rs.getString("quantity_unit"),
                 rs.getString("status"), queue, workStatus, rs.getString("station_outcome"),
                 new Location(locationType, rs.getObject("current_location_id", UUID.class), rs.getString("location_code"), rs.getString("location_name")),
                 execution == null ? null : new StationDisplay.Process(execution, rs.getObject("process_id", UUID.class),

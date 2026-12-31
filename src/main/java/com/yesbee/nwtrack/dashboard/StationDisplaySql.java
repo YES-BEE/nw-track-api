@@ -14,7 +14,10 @@ final class StationDisplaySql {
             case when l.status in ('COMPLETED','CANCELLED') or cv.id is null then null
                  when cv.status='DISPATCHED' then 'INCOMING'
                  when cv.status in ('RECEIVED','ACTIVE','READY_FOR_DISPATCH') then
-                   case when work.unfinished_processes=0 then 'READY_TO_DISPATCH' else 'CURRENT' end
+                   case when not exists(select 1 from process_executions current_work
+                                        where current_work.station_visit_id=cv.id
+                                          and current_work.status not in ('COMPLETED','SKIPPED'))
+                        then 'READY_TO_DISPATCH' else 'CURRENT' end
                  else null end queue,
             cp.id execution_id,cp.process_id,cp.code process_code,cp.name process_name,
             cp.status process_status,cp.planned_duration_seconds,cp.started_at,

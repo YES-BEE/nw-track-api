@@ -38,7 +38,7 @@ public class DashboardController {
         result.put("refreshIntervalSeconds",5);
         var styleCounts=counts("select status,count(*) count from styles where id in(select l.style_id from lots l where "+access.analyticsLotPredicate("l.id")+") group by status order by status");
         var lotCounts=counts("select status,count(*) count from lots l where "+access.analyticsLotPredicate("l.id")+" group by status order by status");
-        long stored=jdbc.queryForObject("select count(distinct lot_id) from storage_occupancies where retrieved_at is null and "+access.analyticsStationPredicate("station_id")+" and "+access.analyticsLotPredicate("lot_id"),Long.class);
+        long stored=jdbc.queryForObject("select count(distinct lot_id) from storage_occupancies where retrieved_at is null and exists(select 1 from lots held_l where held_l.id=storage_occupancies.lot_id and held_l.status<>'CANCELLED') and "+access.analyticsStationPredicate("station_id")+" and "+access.analyticsLotPredicate("lot_id"),Long.class);
         long available=jdbc.queryForObject("select count(*) from trolleys t where active and not exists(select 1 from lot_trolley_assignments a where a.trolley_id=t.id and a.released_at is null)",Long.class);
         String stationSql=stationSql();
         var workload=jdbc.queryForMap("select coalesce(sum(wip),0)::bigint total,coalesce(max(wip),0)::bigint highest from ("+stationSql+") station_counts");
@@ -50,7 +50,7 @@ public class DashboardController {
         metrics.put("completedLots",completed);
         metrics.put("stylesWithLots",styleCounts.stream().mapToLong(row->((Number)row.get("count")).longValue()).sum());
         metrics.put("storedLots",stored);metrics.put("availableTrolleys",available);
-        metrics.put("completedSharePercent",total==0?BigDecimal.ZERO:BigDecimal.valueOf(completed).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total),2,RoundingMode.HALF_UP));
+        metrics.put("completedSharePercent",total==cancelled?BigDecimal.ZERO:BigDecimal.valueOf(completed).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total-cancelled),2,RoundingMode.HALF_UP));
         metrics.put("inTransitLots",count(lotCounts,"DISPATCHED"));metrics.put("readyToStartLots",count(lotCounts,"READY"));
         metrics.put("waitingLots",count(lotCounts,"WAITING"));
         metrics.put("totalStationLotVisits",workload.get("total"));metrics.put("highestStationWorkloadCount",workload.get("highest"));
@@ -121,7 +121,7 @@ public class DashboardController {
         };
         return Pages.query(jdbc,filters.options(),sql,args.toArray());
     }
-    @GetMapping("/stations/{id}/work-in-progress") public ApiPage<Map<String,Object>> station(@PathVariable UUID id){return Pages.query(jdbc,LOT_VIEW+" join station_visits sv2 on sv2.lot_id=l.id where sv2.station_id=? and sv2.status in ('DISPATCHED','RECEIVED','ACTIVE','READY_FOR_DISPATCH') and "+access.lotPredicate("l.id")+" and l.status not in ('COMPLETED','CANCELLED') order by l.created_at,l.id",id);}
+    @GetMapping("/stations/{id}/work-in-progress") public ApiPage<Map<String,Object>> station(@PathVariable UUID id){return Pages.query(jdbc,LOT_VIEW+" join station_visits sv2 on sv2.lot_id=l.id join lot_route_entries current_visit on current_visit.id=sv2.lot_route_entry_id and current_visit.sequence_no=l.current_route_sequence where sv2.station_id=? and sv2.status in ('DISPATCHED','RECEIVED','ACTIVE','READY_FOR_DISPATCH') and "+access.lotPredicate("l.id")+" and l.status not in ('COMPLETED','CANCELLED') order by l.created_at,l.id",id);}
     @GetMapping("/stations/{id}/history")
     public ApiPage<Map<String,Object>> stationHistory(@PathVariable UUID id){
         access.analyticsStation(id);
@@ -202,7 +202,7 @@ public class DashboardController {
     private String stationSql(){return "select s.id,s.code,s.name,count(sv.id) wip from stations s left join station_visits sv on sv.station_id=s.id and sv.status in ('DISPATCHED','RECEIVED','ACTIVE','READY_FOR_DISPATCH') and exists(select 1 from lots scoped_l where scoped_l.id=sv.lot_id and scoped_l.status not in ('COMPLETED','CANCELLED') and "+access.analyticsLotPredicate("scoped_l.id")+") where "+access.analyticsStationPredicate("s.id")+" group by s.id";}
     private ApiPage<Map<String,Object>> stationWip(){return Pages.query(jdbc,"select station_counts.*,coalesce(round(100.0*wip/nullif(sum(wip) over (),0),2),0) share_percent from ("+stationSql()+") station_counts order by code,id");}
     private static final String LOT_VIEW="""
-        select l.id,l.lot_number,l.quantity,l.status,l.current_route_sequence,l.current_location_type,l.current_location_id,l.created_at,l.completed_at,
+        select l.id,l.lot_number,l.quantity,l.quantity_unit,l.status,l.current_route_sequence,l.current_location_type,l.current_location_id,l.created_at,l.completed_at,
          s.id style_id,s.style_number,
          greatest(0,extract(epoch from coalesce(l.completed_at,l.cancelled_at,now())-l.created_at)::bigint) total_duration_seconds,
          l.waiting_started_at,

@@ -1,4 +1,4 @@
--- Add style attachment storage and explicit lot waiting-duration tracking.
+-- Add style attachments and lot waiting-duration tracking after V30.
 alter table lots
   add column waiting_started_at timestamptz,
   add column waiting_duration_seconds bigint not null default 0

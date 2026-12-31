@@ -35,7 +35,7 @@ public class StyleFileService {
 
     public Map<String, Object> upload(UUID styleId, MultipartFile file, UUID actor) {
         if (file == null || file.isEmpty()) throw new IllegalArgumentException("A non-empty file is required");
-        if (file.getSize() > MAX_FILE_SIZE) throw new IllegalArgumentException("File size must not exceed 5 MB");
+        if (file.getSize() > MAX_FILE_SIZE) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "File size must not exceed 5 MB");
 
         String originalFilename = safeFilename(file.getOriginalFilename());
         String extension = extension(originalFilename);

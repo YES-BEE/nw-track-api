@@ -30,7 +30,8 @@ public class PlacementService {
     @Transactional
     public PlacementResult receiveAndPlace(UUID visitId, UUID operatorId, PlacementCommand command) {
         UUID lotId = jdbc.queryForObject("select lot_id from station_visits where id=?", UUID.class, visitId);
-        jdbc.queryForObject("select id from lots where id=? for update", UUID.class, lotId);
+        String lotStatus=jdbc.queryForObject("select status from lots where id=? for update", String.class, lotId);
+        if(!"DISPATCHED".equals(lotStatus))throw new BusinessRuleException("LOT_NOT_DISPATCHED","The lot is no longer awaiting acceptance");
         List<VisitRow> visits = jdbc.query("""
                 select sv.lot_id,sv.station_id from station_visits sv
                 join lot_trolley_assignments lta on lta.lot_id=sv.lot_id and lta.released_at is null
@@ -59,9 +60,14 @@ public class PlacementService {
             access.assertCanExecute(operatorId,command.processExecutionId());
             jdbc.update("update lots set status='WAITING',waiting_started_at=now(),current_location_type='PROCESS_AREA',current_location_id=?,version=version+1 where id=?", visit.stationId(), visit.lotId());
         }
+        String source=jdbc.queryForObject("select t.code from lot_trolley_assignments a join trolleys t on t.id=a.trolley_id where a.lot_id=? and a.released_at is null",String.class,lotId);
+        String destination=command.destinationType()==DestinationType.STORAGE
+            ? jdbc.queryForObject("select code from storage_locations where id=?",String.class,command.storageLocationId())
+            : jdbc.queryForObject("select name from stations where id=?",String.class,visit.stationId());
         assignments.releaseActive(visit.lotId(), operatorId);
         jdbc.update("update station_visits set status='RECEIVED',received_at=?,received_by=?,version=version+1 where id=?", now, operatorId, visitId);
         jdbc.update("update lot_route_entries set status='RECEIVED' where id=(select lot_route_entry_id from station_visits where id=?)",visitId);
+        jdbc.update("insert into lot_journey_events(lot_id,station_visit_id,process_execution_id,event_type,occurred_at,actor_id,detail) values (?,?,?,'RECEIVED_AND_PLACED',?,?,jsonb_build_object('destinationType',?::text,'resourceId',?::text,'resource',?::text,'from',?::text,'to',?::text))",visit.lotId(),visitId,command.destinationType()==DestinationType.PROCESS_AREA?command.processExecutionId():null,now,operatorId,command.destinationType().name(),command.destinationType()==DestinationType.STORAGE?command.storageLocationId():command.processExecutionId(),destination,"Trolley "+source,command.destinationType().name()+" - "+destination);
         return new PlacementResult(visit.lotId(), command.destinationType(), now);
     }
     public enum DestinationType { PROCESS_AREA, STORAGE }

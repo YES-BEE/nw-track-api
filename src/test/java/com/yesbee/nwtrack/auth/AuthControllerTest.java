@@ -27,7 +27,7 @@ class AuthControllerTest {
         var tokens=mock(AccessTokenService.class);
         UUID account=UUID.randomUUID();
         when(tokens.lockAccount("operator1")).thenReturn(account);
-        var expected=new AuthController.TokenResponse("signed.jwt","Bearer",900,"operator1",List.of("PROCESS_MANAGER"),List.of(),List.of());
+        var expected=new AuthController.TokenResponse("signed.jwt","Bearer",900,"operator1",List.of("PROCESS_MANAGER"),List.of(),List.of(),"PROCESS_EXECUTION");
         when(tokens.issue(account,"PAD")).thenReturn(expected);
         var response=new AuthController(manager,tokens).login(new AuthController.LoginRequest("operator1","0123","PAD"));
         assertThat(response).isEqualTo(expected);

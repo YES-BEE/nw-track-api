@@ -19,6 +19,7 @@ public class ProcessMachineService {
         String target=switch(action){case"start","resume"->"IN_PROGRESS";case"pause"->"PAUSED";case"block"->"BLOCKED";case"unblock"->"PENDING";case"skip"->"SKIPPED";case"complete"->"COMPLETED";default->throw new IllegalArgumentException(action);};
         access.assertCanExecute(actor,executionId);
         Map<String,Object> lot=lockLot(executionId);
+        if(Set.of("CANCELLED","COMPLETED").contains(lot.get("status")))throw new BusinessRuleException("LOT_NOT_ACTIVE","The lot is not active");
         if("start".equals(action)){
             if("STORAGE".equals(lot.get("current_location_type"))||"IN_STORAGE".equals(lot.get("status")))
                 throw new BusinessRuleException("STORAGE_RETRIEVAL_REQUIRED","Retrieve the Lot from storage before starting the Process");
@@ -41,6 +42,7 @@ public class ProcessMachineService {
     public void replaceMachine(UUID executionId,String oldUid,String newUid,String reason,UUID actor){
         access.assertCanExecute(actor,executionId);
         Map<String,Object> lot=lockLot(executionId);
+        if(Set.of("CANCELLED","COMPLETED").contains(lot.get("status")))throw new BusinessRuleException("LOT_NOT_ACTIVE","The lot is not active");
         UUID oldMachine=machine(oldUid),replacement=machine(newUid);
         verifyMachineProcess(replacement,execution(executionId).processId());
         Map<String,Object> usage=one("select pmu.id,m.station_id from process_machine_usage pmu join machines m on m.id=pmu.machine_id where pmu.process_execution_id=? and pmu.machine_id=? and pmu.completed_at is null for update",executionId,oldMachine);
@@ -60,7 +62,8 @@ public class ProcessMachineService {
         if(machines.size()!=machineUids.size())throw new BusinessRuleException("DUPLICATE_MACHINE_SCAN","The same Machine was scanned more than once");
         for(UUID machine:machines){verifyMachineProcess(machine,e.processId());verifyMachineAvailable(machine,e.stationId());jdbc.update("insert into process_machine_usage(id,process_execution_id,machine_id,started_by) values (?,?,?,?)",UUID.randomUUID(),executionId,machine,actor);jdbc.update("update machines set status='IN_USE',version=version+1 where id=?",machine);}
     }
-    @Transactional public String completeQuality(UUID executionId,int passed,int rejected,String remarks,UUID actor){access.assertCanExecute(actor,executionId);qc.completeExecution(executionId,passed,rejected,remarks,actor);releaseMachines(executionId,actor);return "COMPLETED";}
+    @Transactional public String completeQuality(UUID executionId,int passed,int rejected,String remarks,UUID actor){return completeQualityDecimal(executionId,java.math.BigDecimal.valueOf(passed),java.math.BigDecimal.valueOf(rejected),remarks,actor);}
+    @Transactional public String completeQualityDecimal(UUID executionId,java.math.BigDecimal passed,java.math.BigDecimal rejected,String remarks,UUID actor){access.assertCanExecute(actor,executionId);qc.completeExecutionDecimal(executionId,passed,rejected,remarks,actor);releaseMachines(executionId,actor);return "COMPLETED";}
     private void verifyMachineProcess(UUID machine,UUID process){if(jdbc.queryForObject("select count(*) from machines where id=? and process_id=?",Integer.class,machine,process)!=1)throw new BusinessRuleException("DEVICE_PROCESS_MISMATCH","Device does not belong to this process");}
     private void releaseMachines(UUID executionId,UUID actor){List<UUID> ids=jdbc.query("select machine_id from process_machine_usage where process_execution_id=? and completed_at is null",(rs,n)->(UUID)rs.getObject(1),executionId);jdbc.update("update process_machine_usage set completed_at=now(),completed_by=? where process_execution_id=? and completed_at is null",actor,executionId);for(UUID id:ids)jdbc.update("update machines set status='AVAILABLE',version=version+1 where id=? and status='IN_USE'",id);}
     private void verifyProcessTag(String uid,UUID process){if(uid==null||uid.isBlank())throw new BusinessRuleException("PROCESS_SCAN_REQUIRED","Scan the Process NFC tag");Integer count=jdbc.queryForObject("select count(*) from nfc_tags where uid=? and process_id=? and asset_type='PROCESS' and active",Integer.class,uid.trim().toUpperCase(Locale.ROOT),process);if(count==null||count==0)throw new BusinessRuleException("PROCESS_NFC_MISMATCH","Scanned Process NFC does not match the execution");}

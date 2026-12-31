@@ -3,6 +3,7 @@ package com.yesbee.nwtrack.production;
 import com.yesbee.nwtrack.shared.BusinessRuleException;
 import com.yesbee.nwtrack.workflow.OperationsService;
 import com.yesbee.nwtrack.workflow.TrolleyAssignmentService;
+import com.yesbee.nwtrack.workflow.StationAccessService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.yesbee.nwtrack.auth.AccessPolicy;
 
 @Service
 public class LotTrolleyService {
@@ -17,11 +19,15 @@ public class LotTrolleyService {
     private final JdbcTemplate jdbc;
     private final OperationsService operations;
     private final TrolleyAssignmentService assignments;
+    private final AccessPolicy access;
+    private final StationAccessService stationAccess;
 
-    public LotTrolleyService(JdbcTemplate jdbc, OperationsService operations, TrolleyAssignmentService assignments) {
+    public LotTrolleyService(JdbcTemplate jdbc, OperationsService operations, TrolleyAssignmentService assignments, AccessPolicy access, StationAccessService stationAccess) {
         this.jdbc = jdbc;
         this.operations = operations;
         this.assignments = assignments;
+        this.access = access;
+        this.stationAccess = stationAccess;
     }
 
     private Map<String, Object> lockLot(UUID lotId) {
@@ -43,6 +49,9 @@ public class LotTrolleyService {
     @Transactional
     public void assign(UUID lotId, UUID trolleyId, UUID actorId, boolean styleConfigurator) {
         Map<String, Object> before = lockLot(lotId);
+        if (!access.global(actorId) && ("READY".equals(before.get("status")) || styleConfigurator)) {
+            stationAccess.assertCanLoadAtStationZero(actorId);
+        }
         if (styleConfigurator && "DISPATCHED".equals(before.get("status"))) {
             replaceBeforeAcceptance(lotId, trolleyId, actorId);
             return;
@@ -117,6 +126,9 @@ public class LotTrolleyService {
     @Transactional
     public void unassign(UUID lotId, UUID actorId) {
         Map<String, Object> before = lockLot(lotId);
+        if (!access.global(actorId) && "READY".equals(before.get("status"))) {
+            stationAccess.assertCanLoadAtStationZero(actorId);
+        }
         requireEditable(before);
         var active = jdbc.queryForList("""
                 select trolley_id,previous_location_type,previous_location_id from lot_trolley_assignments

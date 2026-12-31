@@ -19,10 +19,27 @@ class RouteDerivationServiceTest {
         assertThat(route.get(1).stationCode()).isEqualTo("S2");
     }
 
-    @Test void rejectsARepeatedStationVisit() {
+    @Test void preservesRepeatedProcessOccurrencesAtTheSameStation() {
+        UUID station=UUID.randomUUID(),process=UUID.randomUUID();
+        var first=new RouteDerivationService.SelectedProcess(process,"P1",1,station,"S1");
+        var second=p("P2",2,station,"S1");
+        var repeated=new RouteDerivationService.SelectedProcess(process,"P1",3,station,"S1");
+        var route=service.derive(List.of(first,second,repeated));
+        assertThat(route).hasSize(1);
+        assertThat(route.getFirst().processes()).containsExactly(first,second,repeated);
+        assertThat(route.getFirst().processes()).extracting(RouteDerivationService.SelectedProcess::sequence).containsExactly(1,2,3);
+    }
+
+    @Test void returnsToAnEarlierStationAsASeparateOrderedVisit() {
         UUID s1=UUID.randomUUID(), s2=UUID.randomUUID();
-        assertThatThrownBy(() -> service.derive(List.of(p("P1",1,s1,"S1"),p("P2",2,s2,"S2"),p("P3",3,s1,"S1"))))
-                .isInstanceOf(BusinessRuleException.class).extracting(e -> ((BusinessRuleException)e).code()).isEqualTo("REPEATED_STATION_NOT_ALLOWED");
+        UUID process=UUID.randomUUID();
+        var first=new RouteDerivationService.SelectedProcess(process,"P1",1,s1,"S1");
+        var repeated=new RouteDerivationService.SelectedProcess(process,"P1",3,s1,"S1");
+        var route=service.derive(List.of(first,p("P2",2,s2,"S2"),repeated));
+        assertThat(route).extracting(RouteDerivationService.RouteEntry::stationId).containsExactly(s1,s2,s1);
+        assertThat(route).extracting(RouteDerivationService.RouteEntry::sequence).containsExactly(1,2,3);
+        assertThat(route.getFirst().processes()).containsExactly(first);
+        assertThat(route.getLast().processes()).containsExactly(repeated);
     }
 
     @Test void rejectsMissingStationMapping() {

@@ -22,7 +22,7 @@ class ModuleAccessServiceTest {
     @Test void pendingInitialPasswordAllowsPasswordSetupButBlocksApplicationData(){
         var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
+        when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");when(access.styleConfigurator()).thenReturn(true);
         var policy=mock(CredentialPolicyService.class);var modules=new ModuleAccessService(access,policy);when(policy.requiresChange(actor)).thenReturn(true);
         modules.authorize("/api/v1/auth/me","GET");
         modules.authorize("/api/v1/auth/change-password","POST");
@@ -33,7 +33,7 @@ class ModuleAccessServiceTest {
     @Test void grantsConfiguratorDraftEditingAndConfigurationModulesWithoutOperations(){
         var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
+        when(access.clientType()).thenReturn("PC");when(access.role()).thenReturn("STYLE_CONFIGURATOR");when(access.styleConfigurator()).thenReturn(true);
         when(access.ownStylesOnly()).thenReturn(true);
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("creator").build());
         when(access.modulesForUsername("creator")).thenReturn(List.of(
@@ -58,7 +58,7 @@ class ModuleAccessServiceTest {
     @Test void limitsPadConfiguratorToOwnedStyleLotAndTrolleyEndpoints(){
         var access=mock(AccessPolicy.class);
         UUID actor=UUID.randomUUID();when(access.actor()).thenReturn(actor);
-        when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");
+        when(access.clientType()).thenReturn("PAD");when(access.role()).thenReturn("STYLE_CONFIGURATOR");when(access.styleConfigurator()).thenReturn(true);
         when(access.token()).thenReturn(Jwt.withTokenValue("test").header("alg","HS256").subject("creator").build());
         when(access.modulesForUsername("creator")).thenReturn(List.of(Map.of("key","lots"),Map.of("key","tags")));
         var policy=mock(CredentialPolicyService.class);var modules=new ModuleAccessService(access,policy);String id=UUID.randomUUID().toString();
